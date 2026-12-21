@@ -6,10 +6,10 @@ COPY apps ./apps
 COPY crates ./crates
 RUN cargo build --locked --release -p backend
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:02dab76bd852a70556b5b2002195c8a5fdab77d323c433bf6642aab080489795 AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5 AS runtime
 
 RUN apk upgrade --no-cache \
-    && apk add --no-cache ca-certificates openssl zstd
+    && apk add --no-cache ca-certificates libssl3 libcrypto3 zstd
 
 COPY --from=builder /workspace/target/release/backend /usr/local/bin/pdf-editor-backend
 
