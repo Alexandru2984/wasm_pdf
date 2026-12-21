@@ -8,7 +8,8 @@ RUN cargo build --locked --release -p backend
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:02dab76bd852a70556b5b2002195c8a5fdab77d323c433bf6642aab080489795 AS runtime
 
-RUN apk add --no-cache ca-certificates openssl zstd
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates openssl zstd
 
 COPY --from=builder /workspace/target/release/backend /usr/local/bin/pdf-editor-backend
 
