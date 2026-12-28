@@ -16,7 +16,12 @@ concurrency:
 jobs:
   prepare:
     name: Resolve tested revision
-    if: github.event.workflow_run.conclusion == 'success'
+    # The branches filter also matches a fork's branch named main. Publish only
+    # commits of this repository, never a pull request.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
