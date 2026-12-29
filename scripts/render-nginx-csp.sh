@@ -19,9 +19,11 @@ for path in "$input_html" "$input_config"; do
 done
 
 inline_hashes=$(perl -MDigest::SHA=sha256_base64 -0777 -ne '
-  while (/<script(?:\s[^>]*)?>(.*?)<\/script>/sg) {
-    next unless length $1;
-    my $hash = sha256_base64($1);
+  while (/<script(\s[^>]*)?>(.*?)<\/script>/sig) {
+    my ($attrs, $body) = ($1 // "", $2);
+    next unless length $body;
+    next if $attrs =~ /\btype\s*=\s*(?:"application\/ld\+json"|'\''application\/ld\+json'\''|application\/ld\+json\b)/i;
+    my $hash = sha256_base64($body);
     $hash .= "=" x ((4 - length($hash) % 4) % 4);
     print "\x27sha256-$hash\x27 ";
   }

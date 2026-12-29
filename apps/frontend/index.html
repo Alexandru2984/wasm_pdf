@@ -3,13 +3,127 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser</title>
     <meta
       name="description"
-      content="Editor PDF local-first construit în Rust și WebAssembly"
+      content="Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, rotește, reordonează, decupează, aplică watermark, extrage text și fixează formulare local în browser, fără upload."
     />
+    <meta
+      name="robots"
+      content="index, follow, max-image-preview:large, max-snippet:-1"
+    />
+    <meta name="application-name" content="PDF Editor Rust/WASM" />
     <meta name="theme-color" content="#10130f" />
-    <title>PDF Editor · Rust/WASM</title>
+
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ro_RO" />
+    <meta property="og:site_name" content="PDF Editor · Rust/WASM" />
+    <meta
+      property="og:title"
+      content="PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser"
+    />
+    <meta
+      property="og:description"
+      content="Transformă documente PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete Pages, Rotate, Reorder, Crop, Watermark, Extract Text și Flatten. Zero upload."
+    />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="PDF Editor Rust/WASM — editor PDF local-first fără upload"
+    />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser"
+    />
+    <meta
+      name="twitter:description"
+      content="Procesare PDF 100% locală în browser cu Rust și WebAssembly: Merge, Split, Compress, Delete Pages, Rotate, Reorder, Crop, Watermark, Extract Text și Flatten."
+    />
+    <meta name="twitter:image" content="/og-image.png" />
+    <meta
+      name="twitter:image:alt"
+      content="PDF Editor Rust/WASM — editor PDF local-first fără upload"
+    />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
     <link data-trunk rel="css" href="styles.css" />
+    <link data-trunk rel="copy-file" href="static/favicon.svg" />
+    <link data-trunk rel="copy-file" href="static/manifest.webmanifest" />
+    <link data-trunk rel="copy-file" href="static/og-image.png" />
+    <link data-trunk rel="copy-file" href="static/icon-192.png" />
+    <link data-trunk rel="copy-file" href="static/icon-512.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "name": "PDF Editor · Rust/WASM",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "Any",
+            "browserRequirements": "Requires WebAssembly and Web Workers",
+            "inLanguage": "ro",
+            "description": "Editor PDF local-first în Rust și WebAssembly. Procesează documente PDF direct în browser, într-un Web Worker dedicat, fără upload de conținut.",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "EUR"
+            },
+            "featureList": [
+              "Merge PDF (combină până la 64 de documente)",
+              "Split PDF pe intervale de pagini",
+              "Compress PDF și curățare opțională de metadate",
+              "Delete Pages (eliminare pagini selectate)",
+              "Rotate PDF la 90, 180 și 270 de grade",
+              "Reorder PDF (permutare completă a paginilor)",
+              "Crop PDF cu CropBox în puncte PDF",
+              "Watermark text ASCII cu rotație și opacitate",
+              "Extract Text în format UTF-8",
+              "Flatten pentru formulare AcroForm"
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Fișierele mele PDF sunt încărcate pe un server?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Nu. Toate transformările PDF se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly. Serverul nu primește bytes sau text din documente."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Ce operații PDF sunt suportate momentan?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Rotate, Reorder, Crop, Watermark text ASCII, Extract Text UTF-8 și Flatten pentru formulare AcroForm."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Funcționează și cu PDF-uri protejate prin parolă?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Documentele criptate sunt detectate automat și trebuie decriptate înainte de procesare pentru a evita modificări parțiale sau coruperea structurii."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
     <script>
       window.pdfEditorWebAuthn = (() => {
         const decode = (value) => {
@@ -82,6 +196,41 @@
     </script>
   </head>
   <body>
-    <noscript>Aplicația necesită JavaScript pentru a încărca modulul WebAssembly.</noscript>
+    <main class="shell">
+      <header class="hero">
+        <p class="eyebrow">RUST · WASM · ZERO-COPY WEB WORKER</p>
+        <h1>PDF Editor</h1>
+        <p class="lede">
+          Transformă documente PDF direct în browser, fără upload. Fișierele se
+          procesează local într-un Web Worker WebAssembly.
+        </p>
+      </header>
+      <nav class="tool-nav" aria-label="Instrumente PDF">
+        <a class="tool-tab" href="/merge">Merge</a>
+        <a class="tool-tab" href="/split">Split</a>
+        <a class="tool-tab" href="/compress">Compress</a>
+        <a class="tool-tab" href="/delete-pages">Șterge pagini</a>
+        <a class="tool-tab" href="/rotate">Rotate</a>
+        <a class="tool-tab" href="/reorder">Reorder</a>
+        <a class="tool-tab" href="/crop">Crop</a>
+        <a class="tool-tab" href="/watermark">Watermark</a>
+        <a class="tool-tab" href="/extract-text">Extract Text</a>
+        <a class="tool-tab" href="/flatten">Flatten</a>
+      </nav>
+      <noscript>
+        <div class="notice error">
+          Aplicația necesită JavaScript și WebAssembly pentru a procesa
+          documentele PDF local în browser.
+        </div>
+      </noscript>
+      <section class="seo-section" aria-labelledby="static-about-heading">
+        <h2 id="static-about-heading">Editor PDF local-first în Rust și WebAssembly</h2>
+        <p class="lede">
+          Unește, separă, comprimă, șterge pagini, rotește, reordonează,
+          decupează, aplică watermark text, extrage text UTF-8 și fixează
+          formulare AcroForm fără ca documentele să părăsească dispozitivul.
+        </p>
+      </section>
+    </main>
   </body>
 </html>

@@ -6,7 +6,7 @@ filehash = true
 minify = "on_release"
 
 [watch]
-watch = ["src", "styles.css", "index.html"]
+watch = ["src", "styles.css", "index.html", "static"]
 
 [serve]
 addresses = ["127.0.0.1"]

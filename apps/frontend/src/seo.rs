@@ -167,8 +167,11 @@ pub fn sync_head_and_url(operation: Operation, push_history: bool) {
             && origin != "null"
         {
             let canonical_url = format!("{origin}{canonical_path}");
+            let og_image_url = format!("{origin}/og-image.png");
             set_canonical(&document, &canonical_url);
             set_meta_content(&document, "meta[property=\"og:url\"]", &canonical_url);
+            set_meta_content(&document, "meta[property=\"og:image\"]", &og_image_url);
+            set_meta_content(&document, "meta[name=\"twitter:image\"]", &og_image_url);
         }
     }
 
