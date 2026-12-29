@@ -1,4 +1,4 @@
-use pdf_engine::{PageRange, PdfRect, WatermarkOptions};
+use pdf_engine::{CompressOptions, DocumentInfo, PageRange, PdfRect, WatermarkOptions};
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
@@ -55,6 +55,24 @@ pub enum WorkerRequest {
         request_id: String,
         document: serde_bytes::ByteBuf,
     },
+    Compress {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        #[serde(default)]
+        options: CompressOptions,
+    },
+    DeletePages {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        ranges: Vec<PageRange>,
+    },
+    Inspect {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+    },
 }
 
 impl WorkerRequest {
@@ -83,6 +101,15 @@ impl WorkerRequest {
             }
             | Self::Flatten {
                 protocol_version, ..
+            }
+            | Self::Compress {
+                protocol_version, ..
+            }
+            | Self::DeletePages {
+                protocol_version, ..
+            }
+            | Self::Inspect {
+                protocol_version, ..
             } => *protocol_version,
         }
     }
@@ -96,7 +123,10 @@ impl WorkerRequest {
             | Self::Crop { request_id, .. }
             | Self::Watermark { request_id, .. }
             | Self::ExtractText { request_id, .. }
-            | Self::Flatten { request_id, .. } => request_id,
+            | Self::Flatten { request_id, .. }
+            | Self::Compress { request_id, .. }
+            | Self::DeletePages { request_id, .. }
+            | Self::Inspect { request_id, .. } => request_id,
         }
     }
 
@@ -110,11 +140,14 @@ impl WorkerRequest {
             Self::Watermark { .. } => Operation::Watermark,
             Self::ExtractText { .. } => Operation::ExtractText,
             Self::Flatten { .. } => Operation::Flatten,
+            Self::Compress { .. } => Operation::Compress,
+            Self::DeletePages { .. } => Operation::DeletePages,
+            Self::Inspect { .. } => Operation::Inspect,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Merge,
@@ -125,7 +158,29 @@ pub enum Operation {
     Watermark,
     ExtractText,
     Flatten,
+    Compress,
+    DeletePages,
+    Inspect,
     Unknown,
+}
+
+impl Operation {
+    pub const fn file_prefix(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Split => "split",
+            Self::Rotate => "rotate",
+            Self::Reorder => "reorder",
+            Self::Crop => "crop",
+            Self::Watermark => "watermark",
+            Self::ExtractText => "extract-text",
+            Self::Flatten => "flatten",
+            Self::Compress => "compress",
+            Self::DeletePages => "delete-pages",
+            Self::Inspect => "inspect",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -136,6 +191,13 @@ pub enum WorkerResponse {
         request_id: String,
         operation: Operation,
         files: Vec<WorkerFile>,
+        duration_ms: u64,
+    },
+    Inspected {
+        protocol_version: u16,
+        request_id: String,
+        operation: Operation,
+        info: DocumentInfo,
         duration_ms: u64,
     },
     Error {
@@ -160,6 +222,16 @@ impl WorkerResponse {
             request_id,
             operation,
             files,
+            duration_ms,
+        }
+    }
+
+    pub fn inspected(request_id: String, info: DocumentInfo, duration_ms: u64) -> Self {
+        Self::Inspected {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            operation: Operation::Inspect,
+            info,
             duration_ms,
         }
     }
@@ -192,11 +264,12 @@ pub struct WorkerFile {
 
 impl WorkerFile {
     pub fn pdf_files(operation: Operation, files: Vec<Vec<u8>>) -> Vec<Self> {
+        let prefix = operation.file_prefix();
         files
             .into_iter()
             .enumerate()
             .map(|(index, bytes)| Self {
-                name: format!("{operation:?}-{}.pdf", index + 1).to_lowercase(),
+                name: format!("{prefix}-{}.pdf", index + 1),
                 mime_type: "application/pdf".to_owned(),
                 bytes,
             })

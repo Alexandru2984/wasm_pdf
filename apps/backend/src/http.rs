@@ -16,6 +16,8 @@ use uuid::Uuid;
 use crate::AppState;
 
 const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
+const ROBOTS_TAG_HEADER: HeaderName = HeaderName::from_static("x-robots-tag");
+const NOINDEX_HEADER_VALUE: HeaderValue = HeaderValue::from_static("noindex, nofollow");
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -174,6 +176,9 @@ async fn observe_request(
             .insert(REQUEST_ID_HEADER, header_value);
     }
     response
+        .headers_mut()
+        .insert(ROBOTS_TAG_HEADER, NOINDEX_HEADER_VALUE);
+    response
 }
 
 fn valid_request_id(request: &Request) -> Option<String> {
@@ -212,6 +217,8 @@ enum PdfOperation {
     Rotate,
     ExtractText,
     Watermark,
+    Compress,
+    DeletePages,
     PdfA,
     Reorder,
     Redact,
@@ -228,6 +235,8 @@ impl PdfOperation {
             Self::Rotate => "rotate",
             Self::ExtractText => "extract_text",
             Self::Watermark => "watermark",
+            Self::Compress => "compress",
+            Self::DeletePages => "delete_pages",
             Self::PdfA => "pdf_a",
             Self::Reorder => "reorder",
             Self::Redact => "redact",
@@ -276,6 +285,10 @@ mod tests {
             .expect("health response");
         assert_eq!(health.status(), StatusCode::OK);
         assert!(health.headers().contains_key(&REQUEST_ID_HEADER));
+        assert_eq!(
+            health.headers().get(&ROBOTS_TAG_HEADER),
+            Some(&NOINDEX_HEADER_VALUE)
+        );
 
         let metrics = app
             .oneshot(
@@ -297,18 +310,20 @@ mod tests {
     #[tokio::test]
     async fn operation_reports_have_bounded_labels() {
         let app = router(AppState::new());
-        let valid = Request::post("/api/v1/telemetry/pdf-operations")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                r#"{"operation":"merge","status":"success","duration_ms":12.5}"#,
-            ))
-            .expect("request");
-        let response = app
-            .clone()
-            .oneshot(valid)
-            .await
-            .expect("telemetry response");
-        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        for operation in ["merge", "compress", "delete_pages"] {
+            let valid = Request::post("/api/v1/telemetry/pdf-operations")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(
+                    r#"{{"operation":"{operation}","status":"success","duration_ms":12.5}}"#
+                )))
+                .expect("request");
+            let response = app
+                .clone()
+                .oneshot(valid)
+                .await
+                .expect("telemetry response");
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+        }
 
         let invalid = Request::post("/api/v1/telemetry/pdf-operations")
             .header(header::CONTENT_TYPE, "application/json")

@@ -3,7 +3,8 @@
 mod protocol;
 
 use pdf_engine::{
-    Error as EngineError, crop, extract_text, flatten, merge, reorder, rotate, split, watermark,
+    Error as EngineError, compress, crop, delete_pages, extract_text, flatten, inspect, merge,
+    reorder, rotate, split, watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -23,7 +24,7 @@ pub fn start() {
 pub fn handle_request(value: JsValue) -> JsValue {
     let started_at = js_sys::Date::now();
     let response = match serde_wasm_bindgen::from_value::<WorkerRequest>(value) {
-        Ok(request) => process(request, started_at),
+        Ok(request) => process_request(request, || elapsed_ms(started_at)),
         Err(error) => WorkerResponse::error(
             "unknown".to_owned(),
             Operation::Unknown,
@@ -38,7 +39,7 @@ pub fn handle_request(value: JsValue) -> JsValue {
     })
 }
 
-fn process(request: WorkerRequest, started_at: f64) -> WorkerResponse {
+fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> WorkerResponse {
     let protocol_version = request.protocol_version();
     let request_id = request.request_id().to_owned();
     let operation = request.operation();
@@ -51,8 +52,15 @@ fn process(request: WorkerRequest, started_at: f64) -> WorkerResponse {
             format!(
                 "protocol version {protocol_version} is unsupported; expected {PROTOCOL_VERSION}"
             ),
-            elapsed_ms(started_at),
+            elapsed(),
         );
+    }
+
+    if let WorkerRequest::Inspect { document, .. } = request {
+        return match inspect(&document) {
+            Ok(info) => WorkerResponse::inspected(request_id, info, elapsed()),
+            Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
+        };
     }
 
     let result = match request {
@@ -96,11 +104,21 @@ fn process(request: WorkerRequest, started_at: f64) -> WorkerResponse {
         WorkerRequest::Flatten { document, .. } => {
             flatten(&document).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
         }
+        WorkerRequest::Compress {
+            document, options, ..
+        } => {
+            compress(&document, &options).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
+        }
+        WorkerRequest::DeletePages {
+            document, ranges, ..
+        } => delete_pages(&document, &ranges)
+            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        WorkerRequest::Inspect { .. } => unreachable!(),
     };
 
     match result {
-        Ok(files) => WorkerResponse::success(request_id, operation, files, elapsed_ms(started_at)),
-        Err(error) => engine_error_response(request_id, operation, &error, started_at),
+        Ok(files) => WorkerResponse::success(request_id, operation, files, elapsed()),
+        Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
     }
 }
 
@@ -108,18 +126,212 @@ fn engine_error_response(
     request_id: String,
     operation: Operation,
     error: &EngineError,
-    started_at: f64,
+    duration_ms: u64,
 ) -> WorkerResponse {
     WorkerResponse::error(
         request_id,
         operation,
         error.code(),
         error.to_string(),
-        elapsed_ms(started_at),
+        duration_ms,
     )
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn elapsed_ms(started_at: f64) -> u64 {
     (js_sys::Date::now() - started_at).max(0.0).round() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use pdf_engine::{CompressOptions, PageRange};
+    use serde_bytes::ByteBuf;
+
+    use super::*;
+
+    /// Build a minimal valid PDF 1.4 document with `count` pages using standard Helvetica.
+    fn sample_pdf(pages: &[&str]) -> Vec<u8> {
+        let mut objects: Vec<String> = Vec::new();
+        // Object 1: Catalog -> Pages (2)
+        objects.push("<< /Type /Catalog /Pages 2 0 R >>".to_owned());
+        // Object 2: Pages placeholder
+        objects.push(String::new());
+        // Object 3: Font
+        objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned());
+
+        let mut kids = String::new();
+        for text in pages {
+            let content = format!("BT /F1 18 Tf 72 720 Td ({text}) Tj ET");
+            let content_id = objects.len() + 1;
+            objects.push(format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ));
+            let page_id = objects.len() + 1;
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+            ));
+            let _ = write!(kids, "{page_id} 0 R ");
+        }
+        objects[1] = format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.trim(),
+            pages.len()
+        );
+
+        let mut out = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::with_capacity(objects.len());
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            let _ = write!(out, "{} 0 obj\n{body}\nendobj\n", index + 1);
+        }
+        let xref_offset = out.len();
+        let _ = writeln!(out, "xref\n0 {}", objects.len() + 1);
+        out.push_str("0000000000 65535 f \n");
+        for offset in offsets {
+            let _ = writeln!(out, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            out,
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            objects.len() + 1
+        );
+        out.into_bytes()
+    }
+
+    #[test]
+    fn rejects_unsupported_protocol_version() {
+        let request = WorkerRequest::Inspect {
+            protocol_version: PROTOCOL_VERSION + 1,
+            request_id: "req-version".to_owned(),
+            document: ByteBuf::from(sample_pdf(&["hello"])),
+        };
+        match process_request(request, || 4) {
+            WorkerResponse::Error {
+                request_id,
+                operation,
+                code,
+                duration_ms,
+                ..
+            } => {
+                assert_eq!(request_id, "req-version");
+                assert_eq!(operation, Operation::Inspect);
+                assert_eq!(code, "unsupported_protocol");
+                assert_eq!(duration_ms, 4);
+            }
+            other => panic!("expected error response, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn inspects_document_metadata_and_pages() {
+        let request = WorkerRequest::Inspect {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: "req-inspect".to_owned(),
+            document: ByteBuf::from(sample_pdf(&["one", "two"])),
+        };
+        match process_request(request, || 3) {
+            WorkerResponse::Inspected {
+                request_id,
+                operation,
+                info,
+                duration_ms,
+                ..
+            } => {
+                assert_eq!(request_id, "req-inspect");
+                assert_eq!(operation, Operation::Inspect);
+                assert_eq!(info.page_count, 2);
+                assert_eq!(info.pages.len(), 2);
+                assert_eq!(duration_ms, 3);
+            }
+            other => panic!("expected inspected response, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compresses_and_deletes_pages_over_worker_protocol() {
+        let repeated = "local wasm compression test ".repeat(40);
+        let source = sample_pdf(&[&repeated, "second", "third"]);
+
+        let compress_response = process_request(
+            WorkerRequest::Compress {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-compress".to_owned(),
+                document: ByteBuf::from(source.clone()),
+                options: CompressOptions {
+                    strip_metadata: true,
+                },
+            },
+            || 12,
+        );
+        let compressed_bytes = match compress_response {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::Compress);
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].name, "compress-1.pdf");
+                assert_eq!(files[0].mime_type, "application/pdf");
+                files.remove(0).bytes
+            }
+            other => panic!("expected compress success, got {other:?}"),
+        };
+        assert!(compressed_bytes.len() < source.len());
+
+        let delete_response = process_request(
+            WorkerRequest::DeletePages {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-delete".to_owned(),
+                document: ByteBuf::from(compressed_bytes),
+                ranges: vec![PageRange { start: 2, end: 2 }],
+            },
+            || 8,
+        );
+        match delete_response {
+            WorkerResponse::Success {
+                operation, files, ..
+            } => {
+                assert_eq!(operation, Operation::DeletePages);
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].name, "delete-pages-1.pdf");
+                let info = inspect(&files[0].bytes).expect("deleted PDF should inspect");
+                assert_eq!(info.page_count, 2);
+            }
+            other => panic!("expected delete success, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn maps_engine_errors_to_stable_worker_error_codes() {
+        let invalid = process_request(
+            WorkerRequest::Flatten {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-bad".to_owned(),
+                document: ByteBuf::from(b"not a pdf".to_vec()),
+            },
+            || 1,
+        );
+        assert!(matches!(
+            invalid,
+            WorkerResponse::Error { ref code, .. } if code == "invalid_pdf"
+        ));
+
+        let delete_all = process_request(
+            WorkerRequest::DeletePages {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-all".to_owned(),
+                document: ByteBuf::from(sample_pdf(&["only"])),
+                ranges: vec![PageRange { start: 1, end: 1 }],
+            },
+            || 2,
+        );
+        assert!(matches!(
+            delete_all,
+            WorkerResponse::Error { ref code, .. } if code == "cannot_delete_all_pages"
+        ));
+    }
 }
