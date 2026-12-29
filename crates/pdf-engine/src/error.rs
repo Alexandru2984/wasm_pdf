@@ -11,6 +11,15 @@ pub enum Error {
     #[error("a merge accepts at most {max} documents")]
     TooManyDocuments { max: usize },
 
+    #[error("at least one image is required")]
+    NoImages,
+
+    #[error("images_to_pdf accepts at most {max} images")]
+    TooManyImages { max: usize },
+
+    #[error("input image at index {input_index} is invalid: {reason}")]
+    InvalidImage { input_index: usize, reason: String },
+
     #[error("operation input exceeds the {max_bytes} byte limit")]
     InputTooLarge { max_bytes: usize },
 
@@ -51,6 +60,12 @@ pub enum Error {
     #[error("watermark is invalid: {reason}")]
     InvalidWatermark { reason: String },
 
+    #[error("page number options are invalid: {reason}")]
+    InvalidPageNumbers { reason: String },
+
+    #[error("metadata update is invalid: {reason}")]
+    InvalidMetadata { reason: String },
+
     #[error("text extraction failed: {reason}")]
     TextExtractionFailed { reason: String },
 
@@ -67,6 +82,9 @@ impl Error {
         match self {
             Self::NoDocuments => "no_documents",
             Self::TooManyDocuments { .. } => "too_many_documents",
+            Self::NoImages => "no_images",
+            Self::TooManyImages { .. } => "too_many_images",
+            Self::InvalidImage { .. } => "invalid_image",
             Self::InputTooLarge { .. } => "input_too_large",
             Self::InvalidPdf { .. } => "invalid_pdf",
             Self::EncryptedPdf { .. } => "encrypted_pdf",
@@ -79,6 +97,8 @@ impl Error {
             Self::InvalidPageOrder { .. } => "invalid_page_order",
             Self::InvalidRectangle { .. } => "invalid_rectangle",
             Self::InvalidWatermark { .. } => "invalid_watermark",
+            Self::InvalidPageNumbers { .. } => "invalid_page_numbers",
+            Self::InvalidMetadata { .. } => "invalid_metadata",
             Self::TextExtractionFailed { .. } => "text_extraction_failed",
             Self::FlattenFailed { .. } => "flatten_failed",
             Self::WriteFailed(_) => "write_failed",

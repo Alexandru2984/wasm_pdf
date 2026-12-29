@@ -37,7 +37,6 @@ impl EmbeddedUnicodeFont {
     }
 
     /// Measure `text` advance width in PDF user-space points at `font_size`.
-    #[allow(dead_code)]
     pub(crate) fn measure_width(&self, text: &str, font_size: f32) -> f32 {
         let total_units: u32 = text
             .chars()

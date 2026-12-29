@@ -36,6 +36,7 @@ pub struct DocumentMetadata {
     pub title: Option<String>,
     pub author: Option<String>,
     pub subject: Option<String>,
+    pub keywords: Option<String>,
     pub creator: Option<String>,
     pub producer: Option<String>,
 }
@@ -148,6 +149,7 @@ fn read_metadata(document: &Document) -> DocumentMetadata {
         title: read_info_string(document, info, b"Title"),
         author: read_info_string(document, info, b"Author"),
         subject: read_info_string(document, info, b"Subject"),
+        keywords: read_info_string(document, info, b"Keywords"),
         creator: read_info_string(document, info, b"Creator"),
         producer: read_info_string(document, info, b"Producer"),
     }
