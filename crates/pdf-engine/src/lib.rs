@@ -4,6 +4,7 @@
 //! document transformations here makes them testable on a native target while
 //! the exact same code is compiled into the browser worker.
 
+mod annotate;
 mod compress;
 mod crop;
 mod delete_pages;
@@ -28,6 +29,7 @@ mod ttf_subset;
 mod watermark;
 mod zip_archive;
 
+pub use annotate::{AnnotationItem, MAX_ANNOTATIONS, annotate};
 pub use compress::{CompressOptions, compress};
 pub use crop::{PdfRect, crop};
 pub use delete_pages::delete_pages;

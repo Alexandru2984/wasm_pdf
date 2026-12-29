@@ -99,6 +99,15 @@ pub enum Error {
     #[error("signature verification failed: {reason}")]
     VerificationFailed { reason: String },
 
+    #[error("annotation request is invalid: {reason}")]
+    InvalidAnnotation { reason: String },
+
+    #[error("form operation failed: {reason}")]
+    FormError { reason: String },
+
+    #[error("PDF/A conversion or validation failed: {reason}")]
+    PdfAError { reason: String },
+
     #[error("could not write the output PDF: {0}")]
     WriteFailed(String),
 }
@@ -137,6 +146,9 @@ impl Error {
             Self::RenderFailed { .. } => "render_failed",
             Self::InvalidSignature { .. } => "invalid_signature",
             Self::VerificationFailed { .. } => "verification_failed",
+            Self::InvalidAnnotation { .. } => "invalid_annotation",
+            Self::FormError { .. } => "form_error",
+            Self::PdfAError { .. } => "pdf_a_error",
             Self::WriteFailed(_) => "write_failed",
         }
     }
