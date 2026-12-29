@@ -3,8 +3,9 @@
 mod protocol;
 
 use pdf_engine::{
-    Error as EngineError, compress, crop, delete_pages, extract_text, flatten, images_to_pdf,
-    inspect, merge, page_numbers, reorder, rotate, split, update_metadata, watermark,
+    Error as EngineError, compress, crop, delete_pages, extract_images, extract_text, flatten,
+    images_to_pdf, inspect, merge, page_numbers, redact, reorder, rotate, split, update_metadata,
+    watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -63,7 +64,17 @@ fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> Wor
         };
     }
 
-    let result = match request {
+    match execute_transform(request, operation) {
+        Ok(files) => WorkerResponse::success(request_id, operation, files, elapsed()),
+        Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
+    }
+}
+
+fn execute_transform(
+    request: WorkerRequest,
+    operation: Operation,
+) -> pdf_engine::Result<Vec<WorkerFile>> {
+    match request {
         WorkerRequest::Merge { documents, .. } => {
             let documents = documents
                 .into_iter()
@@ -134,12 +145,13 @@ fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> Wor
             document, update, ..
         } => update_metadata(&document, &update)
             .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        WorkerRequest::Redact {
+            document, regions, ..
+        } => redact(&document, &regions).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        WorkerRequest::ExtractImages {
+            document, ranges, ..
+        } => extract_images(&document, &ranges).map(WorkerFile::extracted_images),
         WorkerRequest::Inspect { .. } => unreachable!(),
-    };
-
-    match result {
-        Ok(files) => WorkerResponse::success(request_id, operation, files, elapsed()),
-        Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
     }
 }
 
@@ -168,8 +180,8 @@ mod tests {
     use std::fmt::Write as _;
 
     use pdf_engine::{
-        CompressOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions, PageRange,
-        WatermarkOptions,
+        CompressOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions, PageRange, PdfRect,
+        RedactionRegion, WatermarkOptions,
     };
     use serde_bytes::ByteBuf;
 
@@ -460,5 +472,63 @@ mod tests {
         assert_eq!(info.page_count, 1);
         assert_eq!(info.metadata.title.as_deref(), Some("Document Ștefan"));
         assert_eq!(info.metadata.keywords.as_deref(), Some("rust, wasm"));
+    }
+
+    #[test]
+    fn executes_redact_and_extract_images_over_worker_protocol() {
+        let png = include_bytes!("../../frontend/static/icon-192.png").to_vec();
+        let pdf_with_img = images_to_pdf(&[png], &ImagesToPdfOptions::default()).expect("pdf");
+
+        match process_request(
+            WorkerRequest::ExtractImages {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-extimg".to_owned(),
+                document: ByteBuf::from(pdf_with_img),
+                ranges: Vec::new(),
+            },
+            || 5,
+        ) {
+            WorkerResponse::Success {
+                operation, files, ..
+            } => {
+                assert_eq!(operation, Operation::ExtractImages);
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].mime_type, "image/png");
+                assert!(files[0].bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+            }
+            other => panic!("expected extract_images success, got {other:?}"),
+        }
+
+        let secret_pdf = sample_pdf(&["TOP_SECRET_KEY"]);
+        let redacted = match process_request(
+            WorkerRequest::Redact {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-redact".to_owned(),
+                document: ByteBuf::from(secret_pdf),
+                regions: vec![RedactionRegion {
+                    page: 1,
+                    rectangle: PdfRect {
+                        left: 60.0,
+                        bottom: 705.0,
+                        right: 300.0,
+                        top: 745.0,
+                    },
+                }],
+            },
+            || 6,
+        ) {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::Redact);
+                assert_eq!(files[0].name, "redacted-1.pdf");
+                files.remove(0).bytes
+            }
+            other => panic!("expected redact success, got {other:?}"),
+        };
+        let text = extract_text(&redacted, &[]).expect("extract text");
+        assert!(!text.contains("TOP_SECRET_KEY"));
     }
 }

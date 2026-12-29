@@ -1,6 +1,6 @@
 use pdf_engine::{
-    CompressOptions, DocumentInfo, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions,
-    PageRange, PdfRect, WatermarkOptions,
+    CompressOptions, DocumentInfo, ExtractedImage, ImagesToPdfOptions, MetadataUpdate,
+    PageNumberOptions, PageRange, PdfRect, RedactionRegion, WatermarkOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -92,6 +92,18 @@ pub enum WorkerRequest {
         document: serde_bytes::ByteBuf,
         update: MetadataUpdate,
     },
+    Redact {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        regions: Vec<RedactionRegion>,
+    },
+    ExtractImages {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        ranges: Vec<PageRange>,
+    },
     Inspect {
         protocol_version: u16,
         request_id: String,
@@ -141,6 +153,12 @@ impl WorkerRequest {
             | Self::UpdateMetadata {
                 protocol_version, ..
             }
+            | Self::Redact {
+                protocol_version, ..
+            }
+            | Self::ExtractImages {
+                protocol_version, ..
+            }
             | Self::Inspect {
                 protocol_version, ..
             } => *protocol_version,
@@ -162,6 +180,8 @@ impl WorkerRequest {
             | Self::ImagesToPdf { request_id, .. }
             | Self::PageNumbers { request_id, .. }
             | Self::UpdateMetadata { request_id, .. }
+            | Self::Redact { request_id, .. }
+            | Self::ExtractImages { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -181,6 +201,8 @@ impl WorkerRequest {
             Self::ImagesToPdf { .. } => Operation::ImagesToPdf,
             Self::PageNumbers { .. } => Operation::PageNumbers,
             Self::UpdateMetadata { .. } => Operation::UpdateMetadata,
+            Self::Redact { .. } => Operation::Redact,
+            Self::ExtractImages { .. } => Operation::ExtractImages,
             Self::Inspect { .. } => Operation::Inspect,
         }
     }
@@ -202,6 +224,8 @@ pub enum Operation {
     ImagesToPdf,
     PageNumbers,
     UpdateMetadata,
+    Redact,
+    ExtractImages,
     Inspect,
     Unknown,
 }
@@ -222,6 +246,8 @@ impl Operation {
             Self::ImagesToPdf => "images-to-pdf",
             Self::PageNumbers => "page-numbers",
             Self::UpdateMetadata => "metadata",
+            Self::Redact => "redacted",
+            Self::ExtractImages => "image",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -327,5 +353,16 @@ impl WorkerFile {
             mime_type: "text/plain;charset=utf-8".to_owned(),
             bytes: text.into_bytes(),
         }
+    }
+
+    pub fn extracted_images(images: Vec<ExtractedImage>) -> Vec<Self> {
+        images
+            .into_iter()
+            .map(|image| Self {
+                name: image.name,
+                mime_type: image.mime_type,
+                bytes: image.bytes,
+            })
+            .collect()
     }
 }

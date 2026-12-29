@@ -222,6 +222,7 @@ enum PdfOperation {
     ImagesToPdf,
     PageNumbers,
     UpdateMetadata,
+    ExtractImages,
     PdfA,
     Reorder,
     Redact,
@@ -243,6 +244,7 @@ impl PdfOperation {
             Self::ImagesToPdf => "images_to_pdf",
             Self::PageNumbers => "page_numbers",
             Self::UpdateMetadata => "update_metadata",
+            Self::ExtractImages => "extract_images",
             Self::PdfA => "pdf_a",
             Self::Reorder => "reorder",
             Self::Redact => "redact",
@@ -323,6 +325,8 @@ mod tests {
             "images_to_pdf",
             "page_numbers",
             "update_metadata",
+            "redact",
+            "extract_images",
         ] {
             let valid = Request::post("/api/v1/telemetry/pdf-operations")
                 .header(header::CONTENT_TYPE, "application/json")
