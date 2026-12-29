@@ -1,6 +1,7 @@
 use pdf_engine::{
-    CompressOptions, DocumentInfo, EncryptOptions, ExtractedImage, ImagesToPdfOptions,
-    MetadataUpdate, PageNumberOptions, PageRange, PdfRect, RedactionRegion, RenderOptions,
+    AnnotationItem, CompressOptions, DocumentInfo, EncryptOptions, ExtractedImage, FormFieldInfo,
+    FormFillOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions, PageRange,
+    PdfAConvertOptions, PdfAValidationReport, PdfRect, RedactionRegion, RenderOptions,
     RenderedPage, SignOptions, SignatureVerificationReport, WatermarkOptions,
 };
 use serde::{Deserialize, Serialize};
@@ -153,6 +154,35 @@ pub enum WorkerRequest {
         archive_name: Option<String>,
         files: Vec<WorkerZipInput>,
     },
+    Annotate {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        annotations: Vec<AnnotationItem>,
+    },
+    InspectForms {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+    },
+    FillForm {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        options: FormFillOptions,
+    },
+    PdfA {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        #[serde(default)]
+        options: PdfAConvertOptions,
+    },
+    ValidatePdfA {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+    },
     Inspect {
         protocol_version: u16,
         request_id: String,
@@ -226,6 +256,21 @@ impl WorkerRequest {
             | Self::BundleZip {
                 protocol_version, ..
             }
+            | Self::Annotate {
+                protocol_version, ..
+            }
+            | Self::InspectForms {
+                protocol_version, ..
+            }
+            | Self::FillForm {
+                protocol_version, ..
+            }
+            | Self::PdfA {
+                protocol_version, ..
+            }
+            | Self::ValidatePdfA {
+                protocol_version, ..
+            }
             | Self::Inspect {
                 protocol_version, ..
             } => *protocol_version,
@@ -255,6 +300,11 @@ impl WorkerRequest {
             | Self::Sign { request_id, .. }
             | Self::VerifySignatures { request_id, .. }
             | Self::BundleZip { request_id, .. }
+            | Self::Annotate { request_id, .. }
+            | Self::InspectForms { request_id, .. }
+            | Self::FillForm { request_id, .. }
+            | Self::PdfA { request_id, .. }
+            | Self::ValidatePdfA { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -282,6 +332,11 @@ impl WorkerRequest {
             Self::Sign { .. } => Operation::Sign,
             Self::VerifySignatures { .. } => Operation::VerifySignatures,
             Self::BundleZip { .. } => Operation::BundleZip,
+            Self::Annotate { .. } => Operation::Annotate,
+            Self::InspectForms { .. } => Operation::InspectForms,
+            Self::FillForm { .. } => Operation::FillForm,
+            Self::PdfA { .. } => Operation::PdfA,
+            Self::ValidatePdfA { .. } => Operation::ValidatePdfA,
             Self::Inspect { .. } => Operation::Inspect,
         }
     }
@@ -311,6 +366,11 @@ pub enum Operation {
     Sign,
     VerifySignatures,
     BundleZip,
+    Annotate,
+    InspectForms,
+    FillForm,
+    PdfA,
+    ValidatePdfA,
     Inspect,
     Unknown,
 }
@@ -339,6 +399,11 @@ impl Operation {
             Self::Sign => "signed",
             Self::VerifySignatures => "verify",
             Self::BundleZip => "archive",
+            Self::Annotate => "annotated",
+            Self::InspectForms => "forms",
+            Self::FillForm => "filled-form",
+            Self::PdfA => "pdfa-2b",
+            Self::ValidatePdfA => "pdfa-report",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -367,6 +432,28 @@ pub enum WorkerResponse {
         request_id: String,
         operation: Operation,
         report: SignatureVerificationReport,
+        duration_ms: u64,
+    },
+    FormsInspected {
+        protocol_version: u16,
+        request_id: String,
+        operation: Operation,
+        fields: Vec<FormFieldInfo>,
+        duration_ms: u64,
+    },
+    PdfAConverted {
+        protocol_version: u16,
+        request_id: String,
+        operation: Operation,
+        files: Vec<WorkerFile>,
+        report: PdfAValidationReport,
+        duration_ms: u64,
+    },
+    PdfAValidated {
+        protocol_version: u16,
+        request_id: String,
+        operation: Operation,
+        report: PdfAValidationReport,
         duration_ms: u64,
     },
     Error {
@@ -414,6 +501,50 @@ impl WorkerResponse {
             protocol_version: PROTOCOL_VERSION,
             request_id,
             operation: Operation::VerifySignatures,
+            report,
+            duration_ms,
+        }
+    }
+
+    pub fn forms_inspected(
+        request_id: String,
+        fields: Vec<FormFieldInfo>,
+        duration_ms: u64,
+    ) -> Self {
+        Self::FormsInspected {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            operation: Operation::InspectForms,
+            fields,
+            duration_ms,
+        }
+    }
+
+    pub fn pdfa_converted(
+        request_id: String,
+        files: Vec<WorkerFile>,
+        report: PdfAValidationReport,
+        duration_ms: u64,
+    ) -> Self {
+        Self::PdfAConverted {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            operation: Operation::PdfA,
+            files,
+            report,
+            duration_ms,
+        }
+    }
+
+    pub fn pdfa_validated(
+        request_id: String,
+        report: PdfAValidationReport,
+        duration_ms: u64,
+    ) -> Self {
+        Self::PdfAValidated {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            operation: Operation::ValidatePdfA,
             report,
             duration_ms,
         }

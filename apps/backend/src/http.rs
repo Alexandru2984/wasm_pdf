@@ -228,6 +228,9 @@ enum PdfOperation {
     Decrypt,
     VerifySignatures,
     BundleZip,
+    Annotate,
+    FillForm,
+    ValidatePdfA,
     PdfA,
     Reorder,
     Redact,
@@ -255,6 +258,9 @@ impl PdfOperation {
             Self::Decrypt => "decrypt",
             Self::VerifySignatures => "verify_signatures",
             Self::BundleZip => "bundle_zip",
+            Self::Annotate => "annotate",
+            Self::FillForm => "fill_form",
+            Self::ValidatePdfA => "validate_pdf_a",
             Self::PdfA => "pdf_a",
             Self::Reorder => "reorder",
             Self::Redact => "redact",
@@ -343,6 +349,10 @@ mod tests {
             "sign",
             "verify_signatures",
             "bundle_zip",
+            "annotate",
+            "fill_form",
+            "pdf_a",
+            "validate_pdf_a",
         ] {
             let valid = Request::post("/api/v1/telemetry/pdf-operations")
                 .header(header::CONTENT_TYPE, "application/json")

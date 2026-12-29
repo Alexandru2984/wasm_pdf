@@ -3,10 +3,11 @@
 mod protocol;
 
 use pdf_engine::{
-    Error as EngineError, ZipFileEntry, compress, create_zip, crop, decrypt_pdf, delete_pages,
-    encrypt_pdf, extract_images, extract_text, flatten, images_to_pdf, inspect, merge,
-    page_numbers, redact, render_pages, reorder, rotate, sign_pdf, split, update_metadata,
-    verify_signatures, watermark,
+    Error as EngineError, ZipFileEntry, annotate, compress, convert_to_pdfa2b, create_zip, crop,
+    decrypt_pdf, delete_pages, encrypt_pdf, extract_images, extract_text, fill_form, flatten,
+    images_to_pdf, inspect, inspect_form_fields, merge, page_numbers, redact, render_pages,
+    reorder, rotate, sign_pdf, split, update_metadata, validate_pdfa2b, verify_signatures,
+    watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -41,7 +42,7 @@ pub fn handle_request(value: JsValue) -> JsValue {
     })
 }
 
-fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> WorkerResponse {
+fn process_request(request: WorkerRequest, elapsed: impl Fn() -> u64) -> WorkerResponse {
     let protocol_version = request.protocol_version();
     let request_id = request.request_id().to_owned();
     let operation = request.operation();
@@ -58,23 +59,8 @@ fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> Wor
         );
     }
 
-    if let WorkerRequest::Inspect { document, .. } = request {
-        return match inspect(&document) {
-            Ok(info) => WorkerResponse::inspected(request_id, info, elapsed()),
-            Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
-        };
-    }
-
-    if let WorkerRequest::VerifySignatures {
-        document,
-        trusted_roots_pem,
-        ..
-    } = request
-    {
-        return match verify_signatures(&document, trusted_roots_pem.as_deref()) {
-            Ok(report) => WorkerResponse::verified(request_id, report, elapsed()),
-            Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
-        };
+    if let Some(specialized) = try_process_specialized(&request, &request_id, operation, &elapsed) {
+        return specialized;
     }
 
     match execute_transform(request, operation) {
@@ -83,14 +69,76 @@ fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> Wor
     }
 }
 
+fn try_process_specialized(
+    request: &WorkerRequest,
+    request_id: &str,
+    operation: Operation,
+    elapsed: &impl Fn() -> u64,
+) -> Option<WorkerResponse> {
+    match request {
+        WorkerRequest::Inspect { document, .. } => Some(match inspect(document) {
+            Ok(info) => WorkerResponse::inspected(request_id.to_owned(), info, elapsed()),
+            Err(error) => {
+                engine_error_response(request_id.to_owned(), operation, &error, elapsed())
+            }
+        }),
+        WorkerRequest::InspectForms { document, .. } => Some(match inspect_form_fields(document) {
+            Ok(fields) => WorkerResponse::forms_inspected(request_id.to_owned(), fields, elapsed()),
+            Err(error) => {
+                engine_error_response(request_id.to_owned(), operation, &error, elapsed())
+            }
+        }),
+        WorkerRequest::VerifySignatures {
+            document,
+            trusted_roots_pem,
+            ..
+        } => Some(
+            match verify_signatures(document, trusted_roots_pem.as_deref()) {
+                Ok(report) => WorkerResponse::verified(request_id.to_owned(), report, elapsed()),
+                Err(error) => {
+                    engine_error_response(request_id.to_owned(), operation, &error, elapsed())
+                }
+            },
+        ),
+        WorkerRequest::PdfA {
+            document, options, ..
+        } => {
+            #[allow(unused_mut)]
+            let mut opts = options.clone();
+            #[cfg(target_arch = "wasm32")]
+            if opts.timestamp_unix.is_none() {
+                #[allow(clippy::cast_possible_truncation)]
+                let unix_secs = (js_sys::Date::now() / 1_000.0).floor() as i64;
+                opts.timestamp_unix = Some(unix_secs);
+            }
+            Some(match convert_to_pdfa2b(document, &opts) {
+                Ok(converted) => WorkerResponse::pdfa_converted(
+                    request_id.to_owned(),
+                    WorkerFile::pdf_files(operation, vec![converted.pdf]),
+                    converted.report,
+                    elapsed(),
+                ),
+                Err(error) => {
+                    engine_error_response(request_id.to_owned(), operation, &error, elapsed())
+                }
+            })
+        }
+        WorkerRequest::ValidatePdfA { document, .. } => Some(match validate_pdfa2b(document) {
+            Ok(report) => WorkerResponse::pdfa_validated(request_id.to_owned(), report, elapsed()),
+            Err(error) => {
+                engine_error_response(request_id.to_owned(), operation, &error, elapsed())
+            }
+        }),
+        _ => None,
+    }
+}
+
 fn execute_transform(
     request: WorkerRequest,
     operation: Operation,
 ) -> pdf_engine::Result<Vec<WorkerFile>> {
     match request {
-        WorkerRequest::Merge { documents, .. } => {
-            merge(&to_vecs(documents)).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
-        }
+        WorkerRequest::Merge { documents, .. } => single_pdf(operation, merge(&to_vecs(documents))),
         WorkerRequest::Split {
             document, ranges, ..
         } => split(&document, &ranges).map(|files| WorkerFile::pdf_files(operation, files)),
@@ -99,58 +147,47 @@ fn execute_transform(
             ranges,
             angle_degrees,
             ..
-        } => rotate(&document, &ranges, angle_degrees)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, rotate(&document, &ranges, angle_degrees)),
         WorkerRequest::Reorder {
             document, order, ..
-        } => reorder(&document, &order).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, reorder(&document, &order)),
         WorkerRequest::Crop {
             document,
             ranges,
             rectangle,
             ..
-        } => crop(&document, &ranges, rectangle)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, crop(&document, &ranges, rectangle)),
         WorkerRequest::Watermark {
             document,
             ranges,
             options,
             ..
-        } => watermark(&document, &ranges, &options)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, watermark(&document, &ranges, &options)),
         WorkerRequest::ExtractText {
             document, ranges, ..
         } => extract_text(&document, &ranges).map(|text| vec![WorkerFile::extracted_text(text)]),
-        WorkerRequest::Flatten { document, .. } => {
-            flatten(&document).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
-        }
+        WorkerRequest::Flatten { document, .. } => single_pdf(operation, flatten(&document)),
         WorkerRequest::Compress {
             document, options, ..
-        } => {
-            compress(&document, &options).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
-        }
+        } => single_pdf(operation, compress(&document, &options)),
         WorkerRequest::DeletePages {
             document, ranges, ..
-        } => delete_pages(&document, &ranges)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, delete_pages(&document, &ranges)),
         WorkerRequest::ImagesToPdf {
             images, options, ..
-        } => images_to_pdf(&to_vecs(images), &options)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, images_to_pdf(&to_vecs(images), &options)),
         WorkerRequest::PageNumbers {
             document,
             ranges,
             options,
             ..
-        } => page_numbers(&document, &ranges, &options)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, page_numbers(&document, &ranges, &options)),
         WorkerRequest::UpdateMetadata {
             document, update, ..
-        } => update_metadata(&document, &update)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, update_metadata(&document, &update)),
         WorkerRequest::Redact {
             document, regions, ..
-        } => redact(&document, &regions).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, redact(&document, &regions)),
         WorkerRequest::ExtractImages {
             document, ranges, ..
         } => extract_images(&document, &ranges).map(WorkerFile::extracted_images),
@@ -162,12 +199,10 @@ fn execute_transform(
         } => render_pages(&document, &ranges, &options).map(WorkerFile::rendered_pages),
         WorkerRequest::Encrypt {
             document, options, ..
-        } => encrypt_pdf(&document, &options)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, encrypt_pdf(&document, &options)),
         WorkerRequest::Decrypt {
             document, password, ..
-        } => decrypt_pdf(&document, &password)
-            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        } => single_pdf(operation, decrypt_pdf(&document, &password)),
         WorkerRequest::Sign {
             document, options, ..
         } => execute_sign(&document, options, operation),
@@ -176,8 +211,27 @@ fn execute_transform(
             files,
             ..
         } => execute_bundle_zip(archive_name.as_deref(), files),
-        WorkerRequest::Inspect { .. } | WorkerRequest::VerifySignatures { .. } => unreachable!(),
+        WorkerRequest::Annotate {
+            document,
+            annotations,
+            ..
+        } => single_pdf(operation, annotate(&document, &annotations)),
+        WorkerRequest::FillForm {
+            document, options, ..
+        } => single_pdf(operation, fill_form(&document, &options)),
+        WorkerRequest::Inspect { .. }
+        | WorkerRequest::InspectForms { .. }
+        | WorkerRequest::VerifySignatures { .. }
+        | WorkerRequest::PdfA { .. }
+        | WorkerRequest::ValidatePdfA { .. } => unreachable!(),
     }
+}
+
+fn single_pdf(
+    operation: Operation,
+    result: pdf_engine::Result<Vec<u8>>,
+) -> pdf_engine::Result<Vec<WorkerFile>> {
+    result.map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
 }
 
 fn to_vecs(buffers: Vec<serde_bytes::ByteBuf>) -> Vec<Vec<u8>> {
@@ -262,8 +316,9 @@ mod tests {
     use std::fmt::Write as _;
 
     use pdf_engine::{
-        CompressOptions, EncryptOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions,
-        PageRange, PdfRect, RedactionRegion, RenderOptions, SignOptions, WatermarkOptions,
+        AnnotationItem, CompressOptions, EncryptOptions, ImagesToPdfOptions, MetadataUpdate,
+        PageNumberOptions, PageRange, PdfAConvertOptions, PdfRect, RedactionRegion, RenderOptions,
+        SignOptions, WatermarkOptions,
     };
     use protocol::WorkerZipInput;
     use serde_bytes::ByteBuf;
@@ -784,6 +839,113 @@ mod tests {
                 assert!(report.signatures[0].trusted_by_root);
             }
             other => panic!("expected verified response, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn executes_annotate_inspect_forms_and_pdfa_over_worker_protocol() {
+        let source = sample_pdf(&["Document PDF/A"]);
+
+        // 1. Annotate with text + freehand stroke.
+        let annotated = match process_request(
+            WorkerRequest::Annotate {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-ann".to_owned(),
+                document: ByteBuf::from(source),
+                annotations: vec![
+                    AnnotationItem::Text {
+                        page: 1,
+                        x: 72.0,
+                        y: 660.0,
+                        text: "Aprobat Ștefan".to_owned(),
+                        font_size: 14.0,
+                        color: [0.1, 0.2, 0.6],
+                        opacity: 1.0,
+                    },
+                    AnnotationItem::Freehand {
+                        page: 1,
+                        points: vec![[70.0, 600.0], [150.0, 620.0]],
+                        stroke_color: [0.0, 0.0, 0.0],
+                        line_width: 2.0,
+                        opacity: 1.0,
+                    },
+                ],
+            },
+            || 8,
+        ) {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::Annotate);
+                assert_eq!(files[0].name, "annotated-1.pdf");
+                files.remove(0).bytes
+            }
+            other => panic!("expected annotate success, got {other:?}"),
+        };
+
+        // 2. Inspect forms on non-form PDF returns empty vec cleanly.
+        match process_request(
+            WorkerRequest::InspectForms {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-forms".to_owned(),
+                document: ByteBuf::from(annotated.clone()),
+            },
+            || 2,
+        ) {
+            WorkerResponse::FormsInspected {
+                operation, fields, ..
+            } => {
+                assert_eq!(operation, Operation::InspectForms);
+                assert!(fields.is_empty());
+            }
+            other => panic!("expected forms_inspected, got {other:?}"),
+        }
+
+        // 3. Convert to PDF/A-2b and validate compliance.
+        let pdfa_bytes = match process_request(
+            WorkerRequest::PdfA {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-pdfa".to_owned(),
+                document: ByteBuf::from(annotated),
+                options: PdfAConvertOptions {
+                    title: Some("Arhivă 2026".to_owned()),
+                    author: Some("Alexandru".to_owned()),
+                    timestamp_unix: Some(1_767_000_000),
+                },
+            },
+            || 15,
+        ) {
+            WorkerResponse::PdfAConverted {
+                operation,
+                mut files,
+                report,
+                ..
+            } => {
+                assert_eq!(operation, Operation::PdfA);
+                assert_eq!(files[0].name, "pdfa-2b-1.pdf");
+                assert!(report.compliant, "report: {report:?}");
+                files.remove(0).bytes
+            }
+            other => panic!("expected pdfa_converted, got {other:?}"),
+        };
+
+        match process_request(
+            WorkerRequest::ValidatePdfA {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-val-pdfa".to_owned(),
+                document: ByteBuf::from(pdfa_bytes),
+            },
+            || 4,
+        ) {
+            WorkerResponse::PdfAValidated {
+                operation, report, ..
+            } => {
+                assert_eq!(operation, Operation::ValidatePdfA);
+                assert!(report.compliant);
+            }
+            other => panic!("expected pdfa_validated, got {other:?}"),
         }
     }
 }
