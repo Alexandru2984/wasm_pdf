@@ -25,6 +25,9 @@ pub enum Operation {
     Flatten,
     Compress,
     DeletePages,
+    ImagesToPdf,
+    PageNumbers,
+    UpdateMetadata,
     Inspect,
     Unknown,
 }
@@ -42,6 +45,9 @@ impl Operation {
             Self::Flatten => "flatten",
             Self::Compress => "compress",
             Self::DeletePages => "delete_pages",
+            Self::ImagesToPdf => "images_to_pdf",
+            Self::PageNumbers => "page_numbers",
+            Self::UpdateMetadata => "update_metadata",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -59,6 +65,9 @@ impl Operation {
             "flatten" => Self::Flatten,
             "compress" => Self::Compress,
             "delete_pages" => Self::DeletePages,
+            "images_to_pdf" => Self::ImagesToPdf,
+            "page_numbers" => Self::PageNumbers,
+            "update_metadata" => Self::UpdateMetadata,
             "inspect" => Self::Inspect,
             _ => Self::Unknown,
         }
@@ -94,6 +103,94 @@ pub struct CompressOptions {
     pub strip_metadata: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ImagePageSize {
+    #[default]
+    FitA4,
+    FitLetter,
+    Original,
+}
+
+impl ImagePageSize {
+    pub const fn as_label(self) -> &'static str {
+        match self {
+            Self::FitA4 => "fit_a4",
+            Self::FitLetter => "fit_letter",
+            Self::Original => "original",
+        }
+    }
+
+    pub fn from_label(value: &str) -> Self {
+        match value {
+            "fit_letter" => Self::FitLetter,
+            "original" => Self::Original,
+            _ => Self::FitA4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImagesToPdfOptions {
+    pub page_size: ImagePageSize,
+    pub margin_pt: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PageNumberPosition {
+    #[default]
+    BottomCenter,
+    BottomRight,
+    BottomLeft,
+    TopCenter,
+    TopRight,
+    TopLeft,
+}
+
+impl PageNumberPosition {
+    pub const fn as_label(self) -> &'static str {
+        match self {
+            Self::BottomCenter => "bottom_center",
+            Self::BottomRight => "bottom_right",
+            Self::BottomLeft => "bottom_left",
+            Self::TopCenter => "top_center",
+            Self::TopRight => "top_right",
+            Self::TopLeft => "top_left",
+        }
+    }
+
+    pub fn from_label(value: &str) -> Self {
+        match value {
+            "bottom_right" => Self::BottomRight,
+            "bottom_left" => Self::BottomLeft,
+            "top_center" => Self::TopCenter,
+            "top_right" => Self::TopRight,
+            "top_left" => Self::TopLeft,
+            _ => Self::BottomCenter,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageNumberOptions {
+    pub template: String,
+    pub position: PageNumberPosition,
+    pub start_number: u32,
+    pub font_size: f32,
+    pub margin_pt: f32,
+    pub opacity: f32,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MetadataUpdate {
+    pub title: String,
+    pub author: String,
+    pub subject: String,
+    pub keywords: String,
+    pub creator: String,
+    pub producer: String,
+    pub clear_xmp: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct PageInfo {
     pub number: u32,
@@ -109,6 +206,7 @@ pub struct DocumentMetadata {
     pub title: Option<String>,
     pub author: Option<String>,
     pub subject: Option<String>,
+    pub keywords: Option<String>,
     pub creator: Option<String>,
     pub producer: Option<String>,
 }
@@ -176,6 +274,22 @@ pub enum WorkerRequest {
         document: Uint8Array,
         ranges: Vec<PageRange>,
     },
+    ImagesToPdf {
+        request_id: String,
+        images: Vec<Uint8Array>,
+        options: ImagesToPdfOptions,
+    },
+    PageNumbers {
+        request_id: String,
+        document: Uint8Array,
+        ranges: Vec<PageRange>,
+        options: PageNumberOptions,
+    },
+    UpdateMetadata {
+        request_id: String,
+        document: Uint8Array,
+        update: MetadataUpdate,
+    },
     Inspect {
         request_id: String,
         document: Uint8Array,
@@ -195,7 +309,29 @@ impl WorkerRequest {
             | Self::Flatten { request_id, .. }
             | Self::Compress { request_id, .. }
             | Self::DeletePages { request_id, .. }
+            | Self::ImagesToPdf { request_id, .. }
+            | Self::PageNumbers { request_id, .. }
+            | Self::UpdateMetadata { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
+        }
+    }
+
+    const fn operation_label(&self) -> &'static str {
+        match self {
+            Self::Merge { .. } => "merge",
+            Self::Split { .. } => "split",
+            Self::Rotate { .. } => "rotate",
+            Self::Reorder { .. } => "reorder",
+            Self::Crop { .. } => "crop",
+            Self::Watermark { .. } => "watermark",
+            Self::ExtractText { .. } => "extract_text",
+            Self::Flatten { .. } => "flatten",
+            Self::Compress { .. } => "compress",
+            Self::DeletePages { .. } => "delete_pages",
+            Self::ImagesToPdf { .. } => "images_to_pdf",
+            Self::PageNumbers { .. } => "page_numbers",
+            Self::UpdateMetadata { .. } => "update_metadata",
+            Self::Inspect { .. } => "inspect",
         }
     }
 }
@@ -207,6 +343,9 @@ pub struct OperationOptions {
     pub rectangle: Option<PdfRect>,
     pub watermark: Option<WatermarkOptions>,
     pub compress: CompressOptions,
+    pub images_to_pdf: Option<ImagesToPdfOptions>,
+    pub page_numbers: Option<PageNumberOptions>,
+    pub metadata: Option<MetadataUpdate>,
 }
 
 #[derive(Debug)]
@@ -268,38 +407,46 @@ pub async fn read_request(
     files: Vec<File>,
     options: OperationOptions,
 ) -> Result<WorkerRequest, String> {
-    let mut documents = Vec::with_capacity(files.len());
+    let mut buffers = Vec::with_capacity(files.len());
     for file in files {
         let buffer = JsFuture::from(file.array_buffer())
             .await
             .map_err(|error| format!("Nu am putut citi {}: {error:?}", file.name()))?;
-        documents.push(Uint8Array::new(&buffer));
+        buffers.push(Uint8Array::new(&buffer));
     }
     let request_id = uuid::Uuid::new_v4().to_string();
+    let single = |items: Vec<Uint8Array>| items.into_iter().next().ok_or("Fișierul lipsește.");
     match operation {
         Operation::Merge => Ok(WorkerRequest::Merge {
             request_id,
-            documents,
+            documents: buffers,
+        }),
+        Operation::ImagesToPdf => Ok(WorkerRequest::ImagesToPdf {
+            request_id,
+            images: buffers,
+            options: options
+                .images_to_pdf
+                .ok_or("Opțiunile pentru imagini lipsesc.")?,
         }),
         Operation::Split => Ok(WorkerRequest::Split {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             ranges: options.ranges,
         }),
         Operation::Rotate => Ok(WorkerRequest::Rotate {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             ranges: options.ranges,
             angle_degrees: options.angle_degrees,
         }),
         Operation::Reorder => Ok(WorkerRequest::Reorder {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             order: options.order,
         }),
         Operation::Crop => Ok(WorkerRequest::Crop {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             ranges: options.ranges,
             rectangle: options
                 .rectangle
@@ -307,7 +454,7 @@ pub async fn read_request(
         }),
         Operation::Watermark => Ok(WorkerRequest::Watermark {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             ranges: options.ranges,
             options: options
                 .watermark
@@ -315,26 +462,39 @@ pub async fn read_request(
         }),
         Operation::ExtractText => Ok(WorkerRequest::ExtractText {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             ranges: options.ranges,
         }),
         Operation::Flatten => Ok(WorkerRequest::Flatten {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
         }),
         Operation::Compress => Ok(WorkerRequest::Compress {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             options: options.compress,
         }),
         Operation::DeletePages => Ok(WorkerRequest::DeletePages {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
             ranges: options.ranges,
+        }),
+        Operation::PageNumbers => Ok(WorkerRequest::PageNumbers {
+            request_id,
+            document: single(buffers)?,
+            ranges: options.ranges,
+            options: options
+                .page_numbers
+                .ok_or("Opțiunile de numerotare lipsesc.")?,
+        }),
+        Operation::UpdateMetadata => Ok(WorkerRequest::UpdateMetadata {
+            request_id,
+            document: single(buffers)?,
+            update: options.metadata.ok_or("Metadatele lipsesc.")?,
         }),
         Operation::Inspect => Ok(WorkerRequest::Inspect {
             request_id,
-            document: documents.into_iter().next().ok_or("Fișierul lipsește.")?,
+            document: single(buffers)?,
         }),
         Operation::Unknown => Err("Operația nu este suportată.".to_owned()),
     }
@@ -530,12 +690,13 @@ impl WorkerRequest {
 
         match self {
             Self::Merge { documents, .. } => {
-                let values = Array::new();
-                for bytes in documents {
-                    transfer.push(&bytes.buffer());
-                    values.push(&bytes);
-                }
-                set(&message, "documents", &values.into())?;
+                attach_buffer_list(&message, &transfer, "documents", documents)?;
+            }
+            Self::ImagesToPdf {
+                images, options, ..
+            } => {
+                attach_buffer_list(&message, &transfer, "images", images)?;
+                set(&message, "options", &images_options_to_js(options)?.into())?;
             }
             Self::Split {
                 document, ranges, ..
@@ -586,6 +747,22 @@ impl WorkerRequest {
                 set(&message, "ranges", &ranges_to_js(ranges)?.into())?;
                 set(&message, "options", &watermark_to_js(&options)?.into())?;
             }
+            Self::PageNumbers {
+                document,
+                ranges,
+                options,
+                ..
+            } => {
+                attach_document(&message, &transfer, &document)?;
+                set(&message, "ranges", &ranges_to_js(ranges)?.into())?;
+                set(&message, "options", &page_numbers_to_js(&options)?.into())?;
+            }
+            Self::UpdateMetadata {
+                document, update, ..
+            } => {
+                attach_document(&message, &transfer, &document)?;
+                set(&message, "update", &metadata_to_js(&update)?.into())?;
+            }
             Self::Flatten { document, .. } | Self::Inspect { document, .. } => {
                 attach_document(&message, &transfer, &document)?;
             }
@@ -593,35 +770,37 @@ impl WorkerRequest {
                 document, options, ..
             } => {
                 attach_document(&message, &transfer, &document)?;
-                let value = Object::new();
-                set(&value, "strip_metadata", &options.strip_metadata.into())?;
-                set(&message, "options", &value.into())?;
+                set(&message, "options", &compress_to_js(options)?.into())?;
             }
         }
 
         Ok((message.into(), transfer))
     }
+}
 
-    const fn operation_label(&self) -> &'static str {
-        match self {
-            Self::Merge { .. } => "merge",
-            Self::Split { .. } => "split",
-            Self::Rotate { .. } => "rotate",
-            Self::Reorder { .. } => "reorder",
-            Self::Crop { .. } => "crop",
-            Self::Watermark { .. } => "watermark",
-            Self::ExtractText { .. } => "extract_text",
-            Self::Flatten { .. } => "flatten",
-            Self::Compress { .. } => "compress",
-            Self::DeletePages { .. } => "delete_pages",
-            Self::Inspect { .. } => "inspect",
-        }
-    }
+fn compress_to_js(options: CompressOptions) -> Result<Object, String> {
+    let value = Object::new();
+    set(&value, "strip_metadata", &options.strip_metadata.into())?;
+    Ok(value)
 }
 
 fn attach_document(message: &Object, transfer: &Array, bytes: &Uint8Array) -> Result<(), String> {
     transfer.push(&bytes.buffer());
     set(message, "document", bytes.as_ref())
+}
+
+fn attach_buffer_list(
+    message: &Object,
+    transfer: &Array,
+    key: &str,
+    items: Vec<Uint8Array>,
+) -> Result<(), String> {
+    let values = Array::new();
+    for bytes in items {
+        transfer.push(&bytes.buffer());
+        values.push(&bytes);
+    }
+    set(message, key, &values.into())
 }
 
 fn rectangle_to_js(rectangle: PdfRect) -> Result<Object, String> {
@@ -641,6 +820,44 @@ fn watermark_to_js(options: &WatermarkOptions) -> Result<Object, String> {
     set(&value, "font_size", &options.font_size.into())?;
     set(&value, "rotation_degrees", &options.rotation_degrees.into())?;
     set(&value, "opacity", &options.opacity.into())?;
+    Ok(value)
+}
+
+fn images_options_to_js(options: ImagesToPdfOptions) -> Result<Object, String> {
+    let value = Object::new();
+    set(
+        &value,
+        "page_size",
+        &JsValue::from_str(options.page_size.as_label()),
+    )?;
+    set(&value, "margin_pt", &options.margin_pt.into())?;
+    Ok(value)
+}
+
+fn page_numbers_to_js(options: &PageNumberOptions) -> Result<Object, String> {
+    let value = Object::new();
+    set(&value, "template", &JsValue::from_str(&options.template))?;
+    set(
+        &value,
+        "position",
+        &JsValue::from_str(options.position.as_label()),
+    )?;
+    set(&value, "start_number", &options.start_number.into())?;
+    set(&value, "font_size", &options.font_size.into())?;
+    set(&value, "margin_pt", &options.margin_pt.into())?;
+    set(&value, "opacity", &options.opacity.into())?;
+    Ok(value)
+}
+
+fn metadata_to_js(update: &MetadataUpdate) -> Result<Object, String> {
+    let value = Object::new();
+    set(&value, "title", &JsValue::from_str(&update.title))?;
+    set(&value, "author", &JsValue::from_str(&update.author))?;
+    set(&value, "subject", &JsValue::from_str(&update.subject))?;
+    set(&value, "keywords", &JsValue::from_str(&update.keywords))?;
+    set(&value, "creator", &JsValue::from_str(&update.creator))?;
+    set(&value, "producer", &JsValue::from_str(&update.producer))?;
+    set(&value, "clear_xmp", &update.clear_xmp.into())?;
     Ok(value)
 }
 

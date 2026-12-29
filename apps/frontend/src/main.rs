@@ -1,6 +1,9 @@
 mod auth;
 mod seo;
+mod visual;
 mod worker;
+
+use std::collections::BTreeSet;
 
 use auth::{AuthPanel, AuthSession};
 use gloo::events::EventListener;
@@ -9,16 +12,23 @@ use seo::{
     TOOLS, initial_operation_from_location, operation_from_path, seo_for, sync_head_and_url,
 };
 use serde::Serialize;
+use visual::{
+    CropPreview, PageSelectorGrid, ReorderGrid, WatermarkPreview, expand_ranges,
+    pages_to_range_string,
+};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{
     BlobPropertyBag, DragEvent, Event, File, HtmlInputElement, HtmlSelectElement, InputEvent,
     MouseEvent, Url,
 };
 use worker::{
-    CompressOptions, DocumentInfo, Operation, OperationOptions, PageRange, PdfRect,
-    WatermarkOptions, WorkerResponse,
+    CompressOptions, DocumentInfo, ImagePageSize, ImagesToPdfOptions, MetadataUpdate, Operation,
+    OperationOptions, PageNumberOptions, PageNumberPosition, PageRange, PdfRect, WatermarkOptions,
+    WorkerResponse,
 };
 use yew::prelude::*;
+
+const MAX_WATERMARK_CHARS: usize = 256;
 
 #[derive(Clone, PartialEq)]
 struct DownloadFile {
@@ -46,9 +56,22 @@ fn app() -> Html {
     let angle_degrees = use_state(|| 90_i16);
     let order_text = use_state(String::new);
     let crop_text = use_state(|| "0, 0, 595, 842".to_owned());
-    let watermark_text = use_state(|| "CONFIDENTIAL".to_owned());
+    let watermark_text = use_state(|| "CONFIDENȚIAL".to_owned());
     let watermark_geometry = use_state(|| "72, 400, 48, 30, 0.25".to_owned());
     let strip_metadata = use_state(|| false);
+    let image_page_size = use_state(|| ImagePageSize::FitA4);
+    let image_margin = use_state(|| "24".to_owned());
+    let page_num_template = use_state(|| "Pagina {page} / {total}".to_owned());
+    let page_num_position = use_state(|| PageNumberPosition::BottomCenter);
+    let page_num_start = use_state(|| "1".to_owned());
+    let page_num_style = use_state(|| "11, 28, 0.85".to_owned());
+    let meta_title = use_state(String::new);
+    let meta_author = use_state(String::new);
+    let meta_subject = use_state(String::new);
+    let meta_keywords = use_state(String::new);
+    let meta_creator = use_state(String::new);
+    let meta_producer = use_state(String::new);
+    let meta_clear_xmp = use_state(|| true);
     let busy = use_state(|| false);
     let error = use_state(|| None::<String>);
     let downloads = use_state(Vec::<DownloadFile>::new);
@@ -76,7 +99,7 @@ fn app() -> Html {
         });
     }
 
-    // Automatically inspect the primary PDF locally whenever a single file is loaded.
+    // Automatically inspect the primary PDF locally whenever a single PDF is loaded.
     {
         let primary_file = files.first().cloned();
         let file_count = files.len();
@@ -86,12 +109,19 @@ fn app() -> Html {
         let range_text = range_text.clone();
         let order_text = order_text.clone();
         let crop_text = crop_text.clone();
+        let meta_title = meta_title.clone();
+        let meta_author = meta_author.clone();
+        let meta_subject = meta_subject.clone();
+        let meta_keywords = meta_keywords.clone();
+        let meta_creator = meta_creator.clone();
+        let meta_producer = meta_producer.clone();
         let file_signature = primary_file
             .as_ref()
-            .map(|file| (file.name(), file.size().to_bits(), file_count));
+            .map(|file| (file.name(), file.size().to_bits(), file_count, current_op));
         use_effect_with(file_signature, move |_| {
             if let Some(file) = primary_file
                 && file_count == 1
+                && current_op != Operation::ImagesToPdf
             {
                 inspecting.set(true);
                 let doc_info = doc_info.clone();
@@ -99,6 +129,12 @@ fn app() -> Html {
                 let range_text = range_text.clone();
                 let order_text = order_text.clone();
                 let crop_text = crop_text.clone();
+                let meta_title = meta_title.clone();
+                let meta_author = meta_author.clone();
+                let meta_subject = meta_subject.clone();
+                let meta_keywords = meta_keywords.clone();
+                let meta_creator = meta_creator.clone();
+                let meta_producer = meta_producer.clone();
                 spawn_local(async move {
                     let Ok(request) = worker::read_inspect_request(file).await else {
                         inspecting.set(false);
@@ -108,7 +144,7 @@ fn app() -> Html {
                     let callback =
                         Callback::from(move |response: Result<WorkerResponse, String>| {
                             callback_inspecting.set(false);
-                            if let Ok(WorkerResponse::Inspected { info, .. }) = response {
+                            if let Ok(WorkerResponse::Inspected { info }) = response {
                                 if let Some(first_page) = info.pages.first() {
                                     let box_rect = first_page.media_box;
                                     crop_text.set(format!(
@@ -127,6 +163,14 @@ fn app() -> Html {
                                         order_text.set(sequential_order(info.page_count));
                                     }
                                 }
+                                meta_title.set(info.metadata.title.clone().unwrap_or_default());
+                                meta_author.set(info.metadata.author.clone().unwrap_or_default());
+                                meta_subject.set(info.metadata.subject.clone().unwrap_or_default());
+                                meta_keywords
+                                    .set(info.metadata.keywords.clone().unwrap_or_default());
+                                meta_creator.set(info.metadata.creator.clone().unwrap_or_default());
+                                meta_producer
+                                    .set(info.metadata.producer.clone().unwrap_or_default());
                                 doc_info.set(Some(info));
                             } else {
                                 doc_info.set(None);
@@ -186,19 +230,32 @@ fn app() -> Html {
         let downloads = downloads.clone();
         let process_summary = process_summary.clone();
         Callback::from(move |incoming: Vec<File>| {
-            let pdfs = incoming.into_iter().filter(is_pdf_file).collect::<Vec<_>>();
-            if pdfs.is_empty() {
-                error.set(Some(
-                    "Selectează sau trage fișiere PDF valide (.pdf).".to_owned(),
-                ));
+            let is_images_mode = *operation == Operation::ImagesToPdf;
+            let accepted = incoming
+                .into_iter()
+                .filter(|file| {
+                    if is_images_mode {
+                        is_image_file(file)
+                    } else {
+                        is_pdf_file(file)
+                    }
+                })
+                .collect::<Vec<_>>();
+            if accepted.is_empty() {
+                let message = if is_images_mode {
+                    "Selectează sau trage imagini valide JPEG (.jpg) sau PNG (.png)."
+                } else {
+                    "Selectează sau trage fișiere PDF valide (.pdf)."
+                };
+                error.set(Some(message.to_owned()));
                 return;
             }
-            if *operation == Operation::Merge {
+            if matches!(*operation, Operation::Merge | Operation::ImagesToPdf) {
                 let mut combined = (*files).clone();
-                combined.extend(pdfs);
+                combined.extend(accepted);
                 files.set(combined);
             } else {
-                files.set(pdfs.into_iter().take(1).collect());
+                files.set(accepted.into_iter().take(1).collect());
             }
             error.set(None);
             process_summary.set(None);
@@ -304,6 +361,19 @@ fn app() -> Html {
         let watermark_text = watermark_text.clone();
         let watermark_geometry = watermark_geometry.clone();
         let strip_metadata = strip_metadata.clone();
+        let image_page_size = image_page_size.clone();
+        let image_margin = image_margin.clone();
+        let page_num_template = page_num_template.clone();
+        let page_num_position = page_num_position.clone();
+        let page_num_start = page_num_start.clone();
+        let page_num_style = page_num_style.clone();
+        let meta_title = meta_title.clone();
+        let meta_author = meta_author.clone();
+        let meta_subject = meta_subject.clone();
+        let meta_keywords = meta_keywords.clone();
+        let meta_creator = meta_creator.clone();
+        let meta_producer = meta_producer.clone();
+        let meta_clear_xmp = meta_clear_xmp.clone();
         let busy = busy.clone();
         let error = error.clone();
         let downloads = downloads.clone();
@@ -315,10 +385,12 @@ fn app() -> Html {
             let selected_files = (*files).clone();
             let current_operation = *operation;
             if selected_files.is_empty() {
-                error.set(Some("Selectează cel puțin un fișier PDF.".to_owned()));
+                error.set(Some("Selectează cel puțin un fișier.".to_owned()));
                 return;
             }
-            if current_operation != Operation::Merge && selected_files.len() != 1 {
+            if !matches!(current_operation, Operation::Merge | Operation::ImagesToPdf)
+                && selected_files.len() != 1
+            {
                 error.set(Some("Operația acceptă exact un fișier PDF.".to_owned()));
                 return;
             }
@@ -329,6 +401,7 @@ fn app() -> Html {
                         | Operation::Crop
                         | Operation::Watermark
                         | Operation::ExtractText
+                        | Operation::PageNumbers
                 ) && !range_text.trim().is_empty())
             {
                 match parse_ranges(&range_text) {
@@ -375,6 +448,43 @@ fn app() -> Html {
             } else {
                 None
             };
+            let images_to_pdf = if current_operation == Operation::ImagesToPdf {
+                match parse_images_options(*image_page_size, &image_margin) {
+                    Ok(options) => Some(options),
+                    Err(message) => {
+                        error.set(Some(message));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let page_numbers = if current_operation == Operation::PageNumbers {
+                match parse_page_numbers(
+                    &page_num_template,
+                    *page_num_position,
+                    &page_num_start,
+                    &page_num_style,
+                ) {
+                    Ok(options) => Some(options),
+                    Err(message) => {
+                        error.set(Some(message));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let metadata =
+                (current_operation == Operation::UpdateMetadata).then(|| MetadataUpdate {
+                    title: (*meta_title).clone(),
+                    author: (*meta_author).clone(),
+                    subject: (*meta_subject).clone(),
+                    keywords: (*meta_keywords).clone(),
+                    creator: (*meta_creator).clone(),
+                    producer: (*meta_producer).clone(),
+                    clear_xmp: *meta_clear_xmp,
+                });
             let compress = CompressOptions {
                 strip_metadata: *strip_metadata,
             };
@@ -401,6 +511,9 @@ fn app() -> Html {
                         rectangle,
                         watermark,
                         compress,
+                        images_to_pdf,
+                        page_numbers,
+                        metadata,
                     },
                 )
                 .await
@@ -474,6 +587,17 @@ fn app() -> Html {
     let is_flatten = *operation == Operation::Flatten;
     let is_compress = *operation == Operation::Compress;
     let is_delete_pages = *operation == Operation::DeletePages;
+    let is_images_to_pdf = *operation == Operation::ImagesToPdf;
+    let is_page_numbers = *operation == Operation::PageNumbers;
+    let is_metadata = *operation == Operation::UpdateMetadata;
+    let accepts_multiple = is_merge || is_images_to_pdf;
+    let uses_page_ranges = is_split
+        || is_delete_pages
+        || is_rotate
+        || is_crop
+        || is_watermark
+        || is_extract_text
+        || is_page_numbers;
     let total_selected_bytes = total_file_bytes(&files);
     let file_summary = if files.is_empty() {
         "Niciun fișier selectat".to_owned()
@@ -484,6 +608,28 @@ fn app() -> Html {
             format_bytes(total_selected_bytes)
         )
     };
+
+    let parsed_selected_pages = doc_info
+        .as_ref()
+        .map(|info| {
+            parse_ranges(&range_text)
+                .map(|ranges| expand_ranges(&ranges, info.page_count))
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let parsed_order_vec = parse_order(&order_text).unwrap_or_default();
+    let preview_media_box = doc_info
+        .as_ref()
+        .and_then(|info| info.pages.first())
+        .map_or(
+            PdfRect {
+                left: 0.0,
+                bottom: 0.0,
+                right: 595.0,
+                top: 842.0,
+            },
+            |page| page.media_box,
+        );
 
     html! {
         <main class="shell">
@@ -560,15 +706,23 @@ fn app() -> Html {
                 >
                     <label for="pdf-files" class="upload-label">
                         <span class="upload-icon" aria-hidden="true">{"↗"}</span>
-                        <strong>{if is_merge { "Trage PDF-urile aici sau click pentru selectare" } else { "Trage un PDF aici sau click pentru selectare" }}</strong>
+                        <strong>
+                            {if is_images_to_pdf {
+                                "Trage imagini JPEG/PNG aici sau click pentru selectare"
+                            } else if is_merge {
+                                "Trage PDF-urile aici sau click pentru selectare"
+                            } else {
+                                "Trage un PDF aici sau click pentru selectare"
+                            }}
+                        </strong>
                         <span>{"Drag & drop suportat · max. 256 MiB per operație"}</span>
                     </label>
                     <input
                         id="pdf-files"
                         class="file-input"
                         type="file"
-                        accept="application/pdf,.pdf"
-                        multiple={is_merge}
+                        accept={if is_images_to_pdf { "image/jpeg,image/png,.jpg,.jpeg,.png" } else { "application/pdf,.pdf" }}
+                        multiple={accepts_multiple}
                         onchange={on_files_change}
                         disabled={*busy}
                     />
@@ -633,7 +787,7 @@ fn app() -> Html {
                                             <small>{format_bytes(file_size_u64(file))}</small>
                                         </span>
                                         <span class="queue-controls">
-                                            if is_merge && count > 1 {
+                                            if accepts_multiple && count > 1 {
                                                 <button type="button" class="icon-button" aria-label="Mută sus" disabled={*busy || index == 0} onclick={move_up}>{"↑"}</button>
                                                 <button type="button" class="icon-button" aria-label="Mută jos" disabled={*busy || index + 1 == count} onclick={move_down}>{"↓"}</button>
                                             }
@@ -665,7 +819,21 @@ fn app() -> Html {
                     </div>
                 }
 
-                if is_split || is_delete_pages || is_rotate || is_crop || is_watermark || is_extract_text {
+                if uses_page_ranges {
+                    if let Some(info) = &*doc_info {
+                        <PageSelectorGrid
+                            pages={info.pages.clone()}
+                            selected={parsed_selected_pages}
+                            disabled={*busy}
+                            on_change={{
+                                let range_text = range_text.clone();
+                                Callback::from(move |selected: BTreeSet<u32>| {
+                                    range_text.set(pages_to_range_string(&selected));
+                                })
+                            }}
+                        />
+                    }
+
                     <div class="range-field">
                         <label class="field-label" for="ranges">
                             {if is_rotate {
@@ -678,6 +846,8 @@ fn app() -> Html {
                                 "Pagini pentru extragerea textului"
                             } else if is_delete_pages {
                                 "Pagini de șters"
+                            } else if is_page_numbers {
+                                "Pagini de numerotat"
                             } else {
                                 "Intervale de pagini"
                             }}
@@ -687,20 +857,20 @@ fn app() -> Html {
                             type="text"
                             value={(*range_text).clone()}
                             oninput={on_range_change}
-                            placeholder={if is_rotate || is_crop || is_watermark || is_extract_text {
-                                "Gol = toate paginile; ex. 1-3, 5"
-                            } else {
+                            placeholder={if is_split || is_delete_pages {
                                 "1-3, 5, 8-10"
+                            } else {
+                                "Gol = toate paginile; ex. 1-3, 5"
                             }}
                             disabled={*busy}
                         />
                         <small>
                             {if is_delete_pages {
-                                "Intervalele selectate vor fi eliminate. Cel puțin o pagină trebuie să rămână."
-                            } else if is_rotate || is_crop || is_watermark || is_extract_text {
-                                "Lasă gol pentru toate paginile. Intervalele sunt inclusive."
-                            } else {
+                                "Selectează vizual mai sus sau scrie intervale. Cel puțin o pagină trebuie să rămână."
+                            } else if is_split {
                                 "Intervalele sunt inclusive și numerotate de la 1."
+                            } else {
+                                "Lasă gol pentru toate paginile sau dă click pe paginile din grila vizuală."
                             }}
                         </small>
                     </div>
@@ -718,6 +888,25 @@ fn app() -> Html {
                 }
 
                 if is_reorder {
+                    if let Some(info) = &*doc_info {
+                        <ReorderGrid
+                            pages={info.pages.clone()}
+                            order={parsed_order_vec}
+                            disabled={*busy}
+                            on_change={{
+                                let order_text = order_text.clone();
+                                Callback::from(move |next_order: Vec<u32>| {
+                                    order_text.set(
+                                        next_order
+                                            .into_iter()
+                                            .map(|n| n.to_string())
+                                            .collect::<Vec<_>>()
+                                            .join(", "),
+                                    );
+                                })
+                            }}
+                        />
+                    }
                     <div class="range-field">
                         <div class="field-row">
                             <label class="field-label" for="page-order">{"Noua ordine a paginilor"}</label>
@@ -763,16 +952,14 @@ fn app() -> Html {
                     <div class="range-field">
                         <div class="field-row">
                             <label class="field-label" for="crop-box">{"CropBox în puncte PDF"}</label>
-                            if let Some(info) = &*doc_info
-                                && let Some(page) = info.pages.first()
-                            {
+                            <div class="preset-row">
                                 <button
                                     type="button"
                                     class="inline-action"
                                     disabled={*busy}
                                     onclick={{
                                         let crop_text = crop_text.clone();
-                                        let media = page.media_box;
+                                        let media = preview_media_box;
                                         Callback::from(move |_| {
                                             let inset = 36.0_f32;
                                             if media.right - media.left > inset * 2.0
@@ -789,9 +976,26 @@ fn app() -> Html {
                                         })
                                     }}
                                 >
-                                    {"Taie 36 pt de pe margini"}
+                                    {"Taie 36 pt"}
                                 </button>
-                            }
+                                <button
+                                    type="button"
+                                    class="inline-action"
+                                    disabled={*busy}
+                                    onclick={{
+                                        let crop_text = crop_text.clone();
+                                        let media = preview_media_box;
+                                        Callback::from(move |_| {
+                                            crop_text.set(format!(
+                                                "{:.0}, {:.0}, {:.0}, {:.0}",
+                                                media.left, media.bottom, media.right, media.top
+                                            ));
+                                        })
+                                    }}
+                                >
+                                    {"Pagină completă"}
+                                </button>
+                            </div>
                         </div>
                         <input
                             id="crop-box"
@@ -808,12 +1012,68 @@ fn app() -> Html {
                             disabled={*busy}
                         />
                         <small>{"Coordonate PDF: colț stânga-jos și colț dreapta-sus. Dreptunghiul trebuie să încapă în fiecare pagină."}</small>
+                        <CropPreview
+                            media_box={preview_media_box}
+                            crop_box={parse_rectangle(&crop_text).ok()}
+                        />
                     </div>
                 }
 
                 if is_watermark {
                     <div class="range-field">
-                        <label class="field-label" for="watermark-text">{"Text watermark"}</label>
+                        <div class="field-row">
+                            <label class="field-label" for="watermark-text">{"Text watermark (Unicode / diacritice)"}</label>
+                            <div class="preset-row">
+                                <button
+                                    type="button"
+                                    class="inline-action"
+                                    disabled={*busy}
+                                    onclick={{
+                                        let watermark_geometry = watermark_geometry.clone();
+                                        let media = preview_media_box;
+                                        Callback::from(move |_| {
+                                            let cx = media.left + (media.right - media.left) * 0.16;
+                                            let cy = media.bottom + (media.top - media.bottom) * 0.42;
+                                            watermark_geometry.set(format!("{cx:.0}, {cy:.0}, 48, 35, 0.25"));
+                                        })
+                                    }}
+                                >
+                                    {"Centru diagonal"}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="inline-action"
+                                    disabled={*busy}
+                                    onclick={{
+                                        let watermark_geometry = watermark_geometry.clone();
+                                        let media = preview_media_box;
+                                        Callback::from(move |_| {
+                                            let x = media.left + 36.0;
+                                            let y = (media.top - 48.0).max(media.bottom + 24.0);
+                                            watermark_geometry.set(format!("{x:.0}, {y:.0}, 20, 0, 0.45"));
+                                        })
+                                    }}
+                                >
+                                    {"Sus-stânga"}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="inline-action"
+                                    disabled={*busy}
+                                    onclick={{
+                                        let watermark_geometry = watermark_geometry.clone();
+                                        let media = preview_media_box;
+                                        Callback::from(move |_| {
+                                            let x = media.left + (media.right - media.left) * 0.55;
+                                            let y = media.bottom + 32.0;
+                                            watermark_geometry.set(format!("{x:.0}, {y:.0}, 18, 0, 0.45"));
+                                        })
+                                    }}
+                                >
+                                    {"Jos-dreapta"}
+                                </button>
+                            </div>
+                        </div>
                         <input
                             id="watermark-text"
                             type="text"
@@ -843,7 +1103,201 @@ fn app() -> Html {
                             placeholder="72, 400, 48, 30, 0.25"
                             disabled={*busy}
                         />
-                        <small>{"Text ASCII imprimabil; opacitatea este în intervalul (0, 1]."}</small>
+                        <small>{"Suportă diacritice românești (ă, â, î, ș, ț), simboluri europene și font TrueType subset embedded."}</small>
+                        <WatermarkPreview
+                            media_box={preview_media_box}
+                            options={parse_watermark(&watermark_text, &watermark_geometry).ok()}
+                        />
+                    </div>
+                }
+
+                if is_images_to_pdf {
+                    <div class="two-col-fields">
+                        <div class="range-field">
+                            <label class="field-label" for="image-page-size">{"Format pagină"}</label>
+                            <select
+                                id="image-page-size"
+                                disabled={*busy}
+                                onchange={{
+                                    let image_page_size = image_page_size.clone();
+                                    Callback::from(move |event: Event| {
+                                        let input = event.target_unchecked_into::<HtmlSelectElement>();
+                                        image_page_size.set(ImagePageSize::from_label(&input.value()));
+                                    })
+                                }}
+                            >
+                                <option value="fit_a4" selected={*image_page_size == ImagePageSize::FitA4}>{"A4 (auto portret / peisaj)"}</option>
+                                <option value="fit_letter" selected={*image_page_size == ImagePageSize::FitLetter}>{"US Letter (auto orientare)"}</option>
+                                <option value="original" selected={*image_page_size == ImagePageSize::Original}>{"Dimensiune originală (1 px = 1 pt)"}</option>
+                            </select>
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="image-margin">{"Margine (pt)"}</label>
+                            <input
+                                id="image-margin"
+                                type="text"
+                                value={(*image_margin).clone()}
+                                oninput={{
+                                    let image_margin = image_margin.clone();
+                                    Callback::from(move |event: InputEvent| {
+                                        let input = event.target_unchecked_into::<HtmlInputElement>();
+                                        image_margin.set(input.value());
+                                    })
+                                }}
+                                placeholder="24"
+                                disabled={*busy || *image_page_size == ImagePageSize::Original}
+                            />
+                        </div>
+                    </div>
+                }
+
+                if is_page_numbers {
+                    <div class="two-col-fields">
+                        <div class="range-field">
+                            <label class="field-label" for="page-num-template">{"Șablon text ({page}, {total})"}</label>
+                            <input
+                                id="page-num-template"
+                                type="text"
+                                value={(*page_num_template).clone()}
+                                oninput={{
+                                    let page_num_template = page_num_template.clone();
+                                    Callback::from(move |event: InputEvent| {
+                                        let input = event.target_unchecked_into::<HtmlInputElement>();
+                                        page_num_template.set(input.value());
+                                    })
+                                }}
+                                placeholder="Pagina {page} / {total}"
+                                disabled={*busy}
+                            />
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="page-num-position">{"Poziție"}</label>
+                            <select
+                                id="page-num-position"
+                                disabled={*busy}
+                                onchange={{
+                                    let page_num_position = page_num_position.clone();
+                                    Callback::from(move |event: Event| {
+                                        let input = event.target_unchecked_into::<HtmlSelectElement>();
+                                        page_num_position.set(PageNumberPosition::from_label(&input.value()));
+                                    })
+                                }}
+                            >
+                                <option value="bottom_center" selected={*page_num_position == PageNumberPosition::BottomCenter}>{"Jos · centru"}</option>
+                                <option value="bottom_right" selected={*page_num_position == PageNumberPosition::BottomRight}>{"Jos · dreapta"}</option>
+                                <option value="bottom_left" selected={*page_num_position == PageNumberPosition::BottomLeft}>{"Jos · stânga"}</option>
+                                <option value="top_center" selected={*page_num_position == PageNumberPosition::TopCenter}>{"Sus · centru"}</option>
+                                <option value="top_right" selected={*page_num_position == PageNumberPosition::TopRight}>{"Sus · dreapta"}</option>
+                                <option value="top_left" selected={*page_num_position == PageNumberPosition::TopLeft}>{"Sus · stânga"}</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="two-col-fields">
+                        <div class="range-field">
+                            <label class="field-label" for="page-num-start">{"Număr de start"}</label>
+                            <input
+                                id="page-num-start"
+                                type="text"
+                                value={(*page_num_start).clone()}
+                                oninput={{
+                                    let page_num_start = page_num_start.clone();
+                                    Callback::from(move |event: InputEvent| {
+                                        let input = event.target_unchecked_into::<HtmlInputElement>();
+                                        page_num_start.set(input.value());
+                                    })
+                                }}
+                                placeholder="1"
+                                disabled={*busy}
+                            />
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="page-num-style">{"mărime, margine, opacitate"}</label>
+                            <input
+                                id="page-num-style"
+                                type="text"
+                                value={(*page_num_style).clone()}
+                                oninput={{
+                                    let page_num_style = page_num_style.clone();
+                                    Callback::from(move |event: InputEvent| {
+                                        let input = event.target_unchecked_into::<HtmlInputElement>();
+                                        page_num_style.set(input.value());
+                                    })
+                                }}
+                                placeholder="11, 28, 0.85"
+                                disabled={*busy}
+                            />
+                        </div>
+                    </div>
+                }
+
+                if is_metadata {
+                    <div class="two-col-fields">
+                        <div class="range-field">
+                            <label class="field-label" for="meta-title">{"Titlu"}</label>
+                            <input id="meta-title" type="text" value={(*meta_title).clone()} disabled={*busy}
+                                oninput={{
+                                    let meta_title = meta_title.clone();
+                                    Callback::from(move |event: InputEvent| meta_title.set(event.target_unchecked_into::<HtmlInputElement>().value()))
+                                }} />
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="meta-author">{"Autor"}</label>
+                            <input id="meta-author" type="text" value={(*meta_author).clone()} disabled={*busy}
+                                oninput={{
+                                    let meta_author = meta_author.clone();
+                                    Callback::from(move |event: InputEvent| meta_author.set(event.target_unchecked_into::<HtmlInputElement>().value()))
+                                }} />
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="meta-subject">{"Subiect"}</label>
+                            <input id="meta-subject" type="text" value={(*meta_subject).clone()} disabled={*busy}
+                                oninput={{
+                                    let meta_subject = meta_subject.clone();
+                                    Callback::from(move |event: InputEvent| meta_subject.set(event.target_unchecked_into::<HtmlInputElement>().value()))
+                                }} />
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="meta-keywords">{"Cuvinte cheie"}</label>
+                            <input id="meta-keywords" type="text" value={(*meta_keywords).clone()} disabled={*busy}
+                                oninput={{
+                                    let meta_keywords = meta_keywords.clone();
+                                    Callback::from(move |event: InputEvent| meta_keywords.set(event.target_unchecked_into::<HtmlInputElement>().value()))
+                                }} />
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="meta-creator">{"Creator"}</label>
+                            <input id="meta-creator" type="text" value={(*meta_creator).clone()} disabled={*busy}
+                                oninput={{
+                                    let meta_creator = meta_creator.clone();
+                                    Callback::from(move |event: InputEvent| meta_creator.set(event.target_unchecked_into::<HtmlInputElement>().value()))
+                                }} />
+                        </div>
+                        <div class="range-field">
+                            <label class="field-label" for="meta-producer">{"Producer"}</label>
+                            <input id="meta-producer" type="text" value={(*meta_producer).clone()} disabled={*busy}
+                                oninput={{
+                                    let meta_producer = meta_producer.clone();
+                                    Callback::from(move |event: InputEvent| meta_producer.set(event.target_unchecked_into::<HtmlInputElement>().value()))
+                                }} />
+                        </div>
+                    </div>
+                    <div class="range-field">
+                        <label class="checkbox-row" for="meta-clear-xmp">
+                            <input
+                                id="meta-clear-xmp"
+                                type="checkbox"
+                                checked={*meta_clear_xmp}
+                                disabled={*busy}
+                                onchange={{
+                                    let meta_clear_xmp = meta_clear_xmp.clone();
+                                    Callback::from(move |event: Event| {
+                                        meta_clear_xmp.set(event.target_unchecked_into::<HtmlInputElement>().checked());
+                                    })
+                                }}
+                            />
+                            <span>{"Elimină stream-ul XMP /Metadata vechi (previne metadate reziduale)"}</span>
+                        </label>
+                        <small>{"Lasă un câmp gol pentru a-l șterge din dicționarul /Info. Suportă UTF-16BE cu diacritice."}</small>
                     </div>
                 }
 
@@ -927,21 +1381,21 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Zero upload de documente"}</h3>
-                        <p>{"Conținutul PDF nu părăsește browserul. Poți uni, separa, comprima, șterge pagini, roti, reordona, decupa, aplica watermark, extrage text și fixa formulare AcroForm complet local."}</p>
+                        <p>{"Conținutul PDF și imaginile nu părăsesc browserul. 13 operații reale: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text și Flatten."}</p>
                     </article>
                     <article class="feature-card">
-                        <h3>{"Fără blocarea interfeței"}</h3>
-                        <p>{"Worker-ul izolat procesează documente de până la 256 MiB fără să înghețe tab-ul, iar inspectorul afișează instant numărul de pagini și dimensiunile."}</p>
+                        <h3>{"Organizator vizual & previzualizări live"}</h3>
+                        <p>{"Inspectorul citește rapid paginile și metadatele fără rescriere, oferind selecție vizuală pe pagini, reordonare rapidă și previzualizare CropBox/Watermark."}</p>
                     </article>
                 </div>
                 <div class="faq-list">
                     <details class="faq-item">
                         <summary>{"Fișierele mele PDF sunt încărcate pe un server?"}</summary>
-                        <p>{"Nu. Toate transformările PDF se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly. Serverul nu primește bytes sau text din documente."}</p>
+                        <p>{"Nu. Toate transformările PDF și conversiile din imagini se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly. Serverul nu primește bytes sau text din documente."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Ce operații PDF sunt suportate momentan?"}</summary>
-                        <p>{"Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Rotate, Reorder, Crop, Watermark text ASCII, Extract Text UTF-8 și Flatten pentru formulare AcroForm."}</p>
+                        <p>{"Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8 și Flatten AcroForm."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Funcționează și cu PDF-uri protejate prin parolă?"}</summary>
@@ -982,6 +1436,17 @@ fn is_pdf_file(file: &File) -> bool {
         || std::path::Path::new(&name)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
+fn is_image_file(file: &File) -> bool {
+    let mime = file.type_();
+    let name = file.name();
+    matches!(mime.as_str(), "image/jpeg" | "image/png")
+        || std::path::Path::new(&name).extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("jpg")
+                || ext.eq_ignore_ascii_case("jpeg")
+                || ext.eq_ignore_ascii_case("png")
+        })
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -1131,16 +1596,12 @@ fn parse_rectangle(value: &str) -> Result<PdfRect, String> {
 }
 
 fn parse_watermark(text: &str, value: &str) -> Result<WatermarkOptions, String> {
-    if text.is_empty() || text.len() > 256 {
-        return Err("Textul watermark trebuie să aibă între 1 și 256 bytes.".to_owned());
+    let chars = text.chars().count();
+    if chars == 0 || chars > MAX_WATERMARK_CHARS {
+        return Err("Textul watermark trebuie să aibă între 1 și 256 caractere.".to_owned());
     }
-    if !text
-        .bytes()
-        .all(|byte| byte == b' ' || byte.is_ascii_graphic())
-    {
-        return Err(
-            "Watermark-ul standard acceptă momentan caractere ASCII imprimabile.".to_owned(),
-        );
+    if text.chars().any(char::is_control) {
+        return Err("Textul watermark nu poate conține caractere de control.".to_owned());
     }
     let values = value
         .split(',')
@@ -1168,6 +1629,78 @@ fn parse_watermark(text: &str, value: &str) -> Result<WatermarkOptions, String> 
         y: *y,
         font_size: *font_size,
         rotation_degrees: *rotation_degrees,
+        opacity: *opacity,
+    })
+}
+
+fn parse_images_options(
+    page_size: ImagePageSize,
+    margin_text: &str,
+) -> Result<ImagesToPdfOptions, String> {
+    let margin_pt = if page_size == ImagePageSize::Original {
+        0.0
+    } else {
+        let value = margin_text
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| "Marginea trebuie să fie un număr valid (0–200 pt).".to_owned())?;
+        if !value.is_finite() || !(0.0..=200.0).contains(&value) {
+            return Err("Marginea trebuie să fie între 0 și 200 pt.".to_owned());
+        }
+        value
+    };
+    Ok(ImagesToPdfOptions {
+        page_size,
+        margin_pt,
+    })
+}
+
+fn parse_page_numbers(
+    template: &str,
+    position: PageNumberPosition,
+    start_text: &str,
+    style_text: &str,
+) -> Result<PageNumberOptions, String> {
+    let chars = template.chars().count();
+    if chars == 0 || chars > 128 {
+        return Err("Șablonul de numerotare trebuie să aibă între 1 și 128 caractere.".to_owned());
+    }
+    if template.chars().any(char::is_control) {
+        return Err("Șablonul de numerotare nu poate conține caractere de control.".to_owned());
+    }
+    let start_number = start_text
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "Numărul de start trebuie să fie un întreg pozitiv.".to_owned())?;
+    let values = style_text
+        .split(',')
+        .map(str::trim)
+        .map(|item| {
+            item.parse::<f32>()
+                .map_err(|_| format!("Valoarea „{item}” nu este validă."))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let [font_size, margin_pt, opacity] = values.as_slice() else {
+        return Err("Introdu exact: mărime, margine, opacitate.".to_owned());
+    };
+    if !values.iter().all(|number| number.is_finite()) {
+        return Err("Opțiunile de numerotare trebuie să fie numere finite.".to_owned());
+    }
+    if !(4.0..=144.0).contains(font_size) {
+        return Err("Mărimea fontului trebuie să fie între 4 și 144 pt.".to_owned());
+    }
+    if !(0.0..=300.0).contains(margin_pt) {
+        return Err("Marginea trebuie să fie între 0 și 300 pt.".to_owned());
+    }
+    if !(0.0 < *opacity && *opacity <= 1.0) {
+        return Err("Opacitatea trebuie să fie între 0 și 1.".to_owned());
+    }
+    Ok(PageNumberOptions {
+        template: template.to_owned(),
+        position,
+        start_number,
+        font_size: *font_size,
+        margin_pt: *margin_pt,
         opacity: *opacity,
     })
 }
@@ -1238,18 +1771,35 @@ mod tests {
     }
 
     #[test]
-    fn parses_rectangles_and_watermarks() {
+    fn parses_rectangles_watermarks_images_and_page_numbers() {
         let rect = parse_rectangle("10, 20, 400, 600").expect("valid rectangle");
         assert!((rect.left - 10.0).abs() < 0.01);
         assert!((rect.top - 600.0).abs() < 0.01);
         assert!(parse_rectangle("400, 20, 10, 600").is_err());
         assert!(parse_rectangle("10, 20, 30").is_err());
 
-        let wm = parse_watermark("DRAFT", "72, 400, 48, 30, 0.25").expect("valid watermark");
-        assert_eq!(wm.text, "DRAFT");
-        assert!(parse_watermark("confidențial", "72, 400, 48, 30, 0.25").is_err());
+        let wm = parse_watermark("CONFIDENȚIAL · ȘEF", "72, 400, 48, 30, 0.25")
+            .expect("Unicode watermark should parse");
+        assert_eq!(wm.text, "CONFIDENȚIAL · ȘEF");
+        assert!(parse_watermark("bad\nline", "72, 400, 48, 30, 0.25").is_err());
         assert!(parse_watermark("DRAFT", "72, 400, 48, 30, 0.0").is_err());
         assert!(parse_watermark("DRAFT", "72, 400, 600, 30, 0.5").is_err());
+
+        let img = parse_images_options(ImagePageSize::FitA4, "24").expect("valid image options");
+        assert!((img.margin_pt - 24.0).abs() < 0.01);
+        assert!(parse_images_options(ImagePageSize::FitA4, "250").is_err());
+
+        let pn = parse_page_numbers(
+            "Pagină {page} / {total}",
+            PageNumberPosition::BottomRight,
+            "1",
+            "11, 28, 0.85",
+        )
+        .expect("valid page numbers");
+        assert_eq!(pn.position, PageNumberPosition::BottomRight);
+        assert!(
+            parse_page_numbers("", PageNumberPosition::BottomCenter, "1", "11, 28, 0.85").is_err()
+        );
     }
 
     #[test]

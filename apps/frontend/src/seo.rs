@@ -13,7 +13,7 @@ pub struct ToolSeo {
     pub action_label: &'static str,
 }
 
-pub const TOOLS: [ToolSeo; 10] = [
+pub const TOOLS: [ToolSeo; 13] = [
     ToolSeo {
         operation: Operation::Merge,
         path: "/merge",
@@ -51,6 +51,33 @@ pub const TOOLS: [ToolSeo; 10] = [
         action_label: "Elimină paginile",
     },
     ToolSeo {
+        operation: Operation::ImagesToPdf,
+        path: "/images-to-pdf",
+        nav_label: "Imagini → PDF",
+        option_label: "Imagini → PDF — JPEG și PNG",
+        title: "Convertește imagini JPG și PNG în PDF local · PDF Editor Rust/WASM",
+        description: "Transformă fotografii JPEG (fără recodare) și imagini PNG cu transparență într-un PDF A4/Letter direct în browser, fără upload.",
+        action_label: "Creează PDF din imagini",
+    },
+    ToolSeo {
+        operation: Operation::PageNumbers,
+        path: "/page-numbers",
+        nav_label: "Numerotare",
+        option_label: "Page Numbers — numerotează pagini",
+        title: "Numerotează pagini PDF cu șablon Unicode · PDF Editor Rust/WASM",
+        description: "Adaugă numere de pagină personalizate (inclusiv diacritice românești) în orice colț al paginii PDF, procesat local în browser.",
+        action_label: "Adaugă numerotare",
+    },
+    ToolSeo {
+        operation: Operation::UpdateMetadata,
+        path: "/metadata",
+        nav_label: "Metadate",
+        option_label: "Metadata — editează titlu și autor",
+        title: "Editează sau șterge metadate PDF local · PDF Editor Rust/WASM",
+        description: "Vizualizează și modifică Titlu, Autor, Subiect, Cuvinte cheie, Creator și elimină XMP din PDF direct în browser prin WASM.",
+        action_label: "Salvează metadatele",
+    },
+    ToolSeo {
         operation: Operation::Rotate,
         path: "/rotate",
         nav_label: "Rotate",
@@ -64,8 +91,8 @@ pub const TOOLS: [ToolSeo; 10] = [
         path: "/reorder",
         nav_label: "Reorder",
         option_label: "Reorder — reordonează pagini",
-        title: "Reordonează pagini PDF local · PDF Editor Rust/WASM",
-        description: "Rearanjează paginile unui PDF într-o nouă ordine fără pierderi, procesat local în browser prin Rust și WASM.",
+        title: "Reordonează pagini PDF vizual · PDF Editor Rust/WASM",
+        description: "Rearanjează paginile unui PDF vizual și fără pierderi, procesat local în browser prin Rust și WebAssembly.",
         action_label: "Reordonează documentul",
     },
     ToolSeo {
@@ -74,16 +101,16 @@ pub const TOOLS: [ToolSeo; 10] = [
         nav_label: "Crop",
         option_label: "Crop — decupează pagini",
         title: "Decupează pagini PDF (CropBox) · PDF Editor Rust/WASM",
-        description: "Aplică un CropBox precis în puncte PDF pe paginile selectate, direct în browser cu procesare locală WebAssembly.",
+        description: "Aplică un CropBox precis cu previzualizare live în puncte PDF pe paginile selectate, direct în browser prin WebAssembly.",
         action_label: "Decupează paginile",
     },
     ToolSeo {
         operation: Operation::Watermark,
         path: "/watermark",
         nav_label: "Watermark",
-        option_label: "Watermark — aplică text",
-        title: "Adaugă watermark text pe PDF local · PDF Editor Rust/WASM",
-        description: "Inserează watermark text cu rotație, poziție și opacitate configurabile în content stream-ul PDF, local în browser.",
+        option_label: "Watermark — text Unicode / ASCII",
+        title: "Adaugă watermark Unicode pe PDF local · PDF Editor Rust/WASM",
+        description: "Inserează watermark text cu diacritice românești, font TrueType subset embedded, rotație și opacitate configurabile local în browser.",
         action_label: "Aplică watermark",
     },
     ToolSeo {
@@ -108,7 +135,7 @@ pub const TOOLS: [ToolSeo; 10] = [
 
 pub const HOME_TITLE: &str =
     "PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser";
-pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, rotește, reordonează, decupează, aplică watermark, extrage text și fixează formulare local în browser, fără upload.";
+pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, convertește imagini în PDF, numerotează, editează metadate, rotește, reordonează, decupează, aplică watermark Unicode, extrage text și fixează formulare local, fără upload.";
 
 pub fn seo_for(operation: Operation) -> ToolSeo {
     TOOLS
@@ -225,6 +252,7 @@ mod tests {
             assert!(tool.description.chars().count() >= 70);
             assert!(tool.description.chars().count() <= 170);
         }
+        assert_eq!(unique_paths.len(), 13);
         assert_eq!(operation_from_path("/"), Operation::Merge);
         assert_eq!(operation_from_path("/unknown-route"), Operation::Merge);
     }
@@ -233,6 +261,6 @@ mod tests {
     fn recognizes_account_action_paths() {
         assert!(is_account_action_path("/verify-email"));
         assert!(is_account_action_path("/reset-password/"));
-        assert!(!is_account_action_path("/merge"));
+        assert!(!is_account_action_path("/images-to-pdf"));
     }
 }
