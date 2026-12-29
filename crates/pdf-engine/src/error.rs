@@ -66,6 +66,12 @@ pub enum Error {
     #[error("metadata update is invalid: {reason}")]
     InvalidMetadata { reason: String },
 
+    #[error("redaction request is invalid: {reason}")]
+    InvalidRedaction { reason: String },
+
+    #[error("no extractable JPEG or PNG-compatible images were found in the selected pages")]
+    NoExtractableImages,
+
     #[error("text extraction failed: {reason}")]
     TextExtractionFailed { reason: String },
 
@@ -99,6 +105,8 @@ impl Error {
             Self::InvalidWatermark { .. } => "invalid_watermark",
             Self::InvalidPageNumbers { .. } => "invalid_page_numbers",
             Self::InvalidMetadata { .. } => "invalid_metadata",
+            Self::InvalidRedaction { .. } => "invalid_redaction",
+            Self::NoExtractableImages => "no_extractable_images",
             Self::TextExtractionFailed { .. } => "text_extraction_failed",
             Self::FlattenFailed { .. } => "flatten_failed",
             Self::WriteFailed(_) => "write_failed",
