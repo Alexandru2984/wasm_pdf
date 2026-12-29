@@ -153,7 +153,7 @@ pub const TOOLS: [ToolSeo; 15] = [
 
 pub const HOME_TITLE: &str =
     "PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser";
-pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, convertește imagini în PDF, numerotează, editează metadate, rotește, reordonează, decupează, aplică watermark Unicode, extrage text și fixează formulare local, fără upload.";
+pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 15 instrumente locale în browser — Merge, Split, Compress, Delete, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extract Images, Redact și Flatten, fără upload.";
 
 pub fn seo_for(operation: Operation) -> ToolSeo {
     TOOLS

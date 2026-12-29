@@ -72,3 +72,14 @@ Supports `{page}` and `{total}` placeholders and automatic Unicode subsetting.
 Update Metadata requests use `operation: "update_metadata"`, one `document`,
 and `update: { title, author, subject, keywords, creator, producer, clear_xmp }`.
 Non-ASCII fields are encoded in UTF-16BE with BOM per ISO 32000-1.
+
+Extract Images requests use `operation: "extract_images"`, one `document`, and
+optional inclusive `ranges`. Embedded `/DCTDecode` streams export verbatim as
+`image/jpeg`; 8-bit `DeviceRGB`/`DeviceGray` streams (including `/SMask` alpha)
+export as `image/png`.
+
+Redact requests use `operation: "redact"`, one `document`, and non-empty
+`regions: [{ page, left, bottom, right, top }]` in PDF points. Overlapping text
+operators (with per-segment `TJ` removal), Image XObjects, nested Form XObjects,
+and annotations are stripped from the PDF before painting opaque black bars and
+pruning orphaned objects.

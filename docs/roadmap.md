@@ -21,7 +21,7 @@ Operațiile vor fi adăugate individual în `pdf-engine`, fără dependențe de 
 1. font embedded cu subset Unicode pentru watermark — livrat (DejaVu Sans subset dinamic `Type0`/`CIDFontType2` + `ToUnicode` CMap);
 2. OCR pentru documente bazate pe imagini;
 3. suport pentru appearance matrices complexe la flatten — livrat (ISO 32000-1 §12.5.5);
-4. redact cu eliminarea reală a conținutului, nu doar suprapunere vizuală;
+4. redact cu eliminarea reală a conținutului, nu doar suprapunere vizuală — livrat (elimină operatorii de text, XObject-urile Image/Form și adnotările care intersectează zonele selectate, desenează bare opace și curăță obiectele orfane; ștergerea parțială la nivel de pixel într-o imagine raster necesită un engine de rasterizare);
 5. semnare criptografică și validarea lanțului de certificate;
 6. conversie PDF/A cu validare de conformitate.
 

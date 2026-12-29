@@ -6,7 +6,7 @@
     <title>PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser</title>
     <meta
       name="description"
-      content="Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, convertește imagini JPG/PNG în PDF, numerotează, editează metadate, rotește, reordonează, decupează, aplică watermark Unicode, extrage text și fixează formulare local, fără upload."
+      content="Editor PDF performant în Rust și WebAssembly: 15 instrumente locale în browser — Merge, Split, Compress, Delete, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extract Images, Redact și Flatten, fără upload."
     />
     <meta
       name="robots"
@@ -24,7 +24,7 @@
     />
     <meta
       property="og:description"
-      content="13 operații PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text și Flatten. Zero upload."
+      content="15 operații PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extract Images, Redact real și Flatten. Zero upload."
     />
     <meta property="og:image" content="/og-image.png" />
     <meta property="og:image:type" content="image/png" />
@@ -42,7 +42,7 @@
     />
     <meta
       name="twitter:description"
-      content="13 operații PDF locale în browser cu Rust și WebAssembly: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text și Flatten."
+      content="15 operații PDF locale în browser cu Rust și WebAssembly: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extract Images, Redact și Flatten."
     />
     <meta name="twitter:image" content="/og-image.png" />
     <meta
@@ -91,6 +91,8 @@
               "Crop PDF cu previzualizare CropBox în puncte PDF",
               "Watermark Unicode (inclusiv diacritice românești) cu font TrueType subset embedded",
               "Extract Text în format UTF-8",
+              "Extract Images (JPEG fără recodare și PNG cu canal alpha SMask)",
+              "Redact real (elimină operatorii de text, imagini și adnotări din zonele selectate)",
               "Flatten pentru formulare AcroForm"
             ]
           },
@@ -110,7 +112,7 @@
                 "name": "Ce operații PDF sunt suportate momentan?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8 și Flatten pentru formulare AcroForm."
+                  "text": "Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8, Extract Images (JPEG/PNG), Redact real de conținut și Flatten pentru formulare AcroForm."
                 }
               },
               {
@@ -221,6 +223,8 @@
         <a class="tool-tab" href="/crop">Crop</a>
         <a class="tool-tab" href="/watermark">Watermark</a>
         <a class="tool-tab" href="/extract-text">Extract Text</a>
+        <a class="tool-tab" href="/extract-images">Extrage imagini</a>
+        <a class="tool-tab" href="/redact">Redact</a>
         <a class="tool-tab" href="/flatten">Flatten</a>
       </nav>
       <noscript>
@@ -232,9 +236,11 @@
       <section class="seo-section" aria-labelledby="static-about-heading">
         <h2 id="static-about-heading">Editor PDF local-first în Rust și WebAssembly</h2>
         <p class="lede">
-          Unește, separă, comprimă, șterge pagini, rotește, reordonează,
-          decupează, aplică watermark text, extrage text UTF-8 și fixează
-          formulare AcroForm fără ca documentele să părăsească dispozitivul.
+          Unește, separă, comprimă, șterge pagini, convertește imagini JPG/PNG
+          în PDF, numerotează, editează metadate, rotește, reordonează,
+          decupează, aplică watermark Unicode, extrage text și imagini,
+          redactează conținut sensibil și fixează formulare AcroForm fără ca
+          documentele să părăsească dispozitivul.
         </p>
       </section>
     </main>

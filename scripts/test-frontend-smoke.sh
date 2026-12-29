@@ -120,10 +120,13 @@ assert raw_jsonld, "missing JSON-LD script block"
 graph = json.loads(raw_jsonld).get("@graph", [])
 types = {item.get("@type") for item in graph}
 assert {"WebApplication", "FAQPage"}.issubset(types), f"unexpected JSON-LD types: {types}"
+webapp = next(item for item in graph if item.get("@type") == "WebApplication")
+features = webapp.get("featureList", [])
+assert len(features) == 15, f"expected 15 JSON-LD features, got {len(features)}"
 PY
 
 # 4. Verify all clean tool routes return 200 HTML.
-for route in /merge /split /compress /delete-pages /images-to-pdf /page-numbers /metadata /rotate /reorder /crop /watermark /extract-text /flatten; do
+for route in /merge /split /compress /delete-pages /images-to-pdf /page-numbers /metadata /rotate /reorder /crop /watermark /extract-text /extract-images /redact /flatten; do
   status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$base_url$route")
   [[ $status == "200" ]] || fail "route $route returned HTTP $status"
 done
@@ -177,6 +180,8 @@ expected = {
     "https://pdf.example.com/crop",
     "https://pdf.example.com/watermark",
     "https://pdf.example.com/extract-text",
+    "https://pdf.example.com/extract-images",
+    "https://pdf.example.com/redact",
     "https://pdf.example.com/flatten",
 }
 missing = expected - locs

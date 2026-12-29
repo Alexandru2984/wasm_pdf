@@ -2,10 +2,11 @@
 
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
-numai telemetrie operațională. Verticalele livrate implementează 13 instrumente
+numai telemetrie operațională. Verticalele livrate implementează 15 instrumente
 PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers,
-Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Flatten) plus
-Inspect live, de la interfață până la motorul PDF și observabilitate.
+Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extract
+Images, Redact real, Flatten) plus Inspect live, de la interfață până la
+motorul PDF și observabilitate.
 
 > Aceasta este fundația noii arhitecturi, nu încă paritatea funcțională 1:1 cu
 > aplicația originală. Starea exactă și următoarele milestone-uri sunt în
@@ -15,13 +16,17 @@ Inspect live, de la interfață până la motorul PDF și observabilitate.
 
 - UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, organizator vizual
   de pagini (selecție/reordonare SVG compatibil CSP `style-src 'self'`),
-  previzualizare live CropBox și Watermark, inspector live, rute dedicate pentru
-  toate cele 13 instrumente și descărcare locală;
+  previzualizări interactive drag-to-draw pentru CropBox, Watermark și Redact,
+  înlănțuire directă în memorie a rezultatului (output chaining cu un click),
+  inspector live, rute dedicate pentru toate cele 15 instrumente și descărcare
+  locală;
 - Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages,
   Imagini JPEG/PNG → PDF (fără recodare JPEG și cu `/SMask` pentru PNG RGBA),
   Page Numbers Unicode, Metadata Editor UTF-16BE, Rotate, Reorder, Crop,
-  Watermark Unicode cu font TrueType subset embedded, Extract Text, Flatten
-  (inclusiv appearance matrices complexe) și Inspect implementate în Rust;
+  Watermark Unicode cu font TrueType subset embedded, Extract Text, Extract
+  Images (JPEG lossless + PNG cu `/SMask`), Redact real cu eliminarea
+  operatorilor de text/imagini/adnotări, Flatten (inclusiv appearance matrices
+  complexe) și Inspect implementate în Rust;
 - Web Worker WASM persistent și pre-încălzit, cu transfer zero-copy de
   `ArrayBuffer` între UI și worker, fără copierea documentelor în memoria WASM a
   interfeței și fără upload de conținut PDF;
@@ -211,6 +216,13 @@ opacitate; textul ASCII folosește Helvetica/WinAnsi, iar textul Unicode
 încorporează dinamic un font TrueType subset (`Type0`/`CIDFontType2` + `ToUnicode`).
 Extract Text poate selecta intervale, limitează decompresia la 32 MiB per pagină
 și livrează un fișier UTF-8 `text/plain`; PDF-urile scanate necesită OCR separat.
+Extract Images exportă imaginile `/DCTDecode` ca JPEG fără recodare și
+stream-urile 8-bit RGB/Grayscale (cu `/SMask` opțional) ca PNG, deduplicate pe
+`ObjectId`.
+Redact elimină real operatorii de text (inclusiv segmentele individuale `TJ`),
+imaginile și adnotările care intersectează dreptunghiurile specificate, aplică
+recursiv redactarea pe Form XObjects, desenează bare negre opace și elimină
+obiectele rămase nefolosite.
 Flatten materializează appearance stream-urile câmpurilor `Widget`, elimină
 `AcroForm` și păstrează adnotările non-formular; un widget fără aparență este
 refuzat pentru a evita pierderea vizuală tăcută.
