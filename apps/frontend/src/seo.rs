@@ -1,0 +1,235 @@
+use wasm_bindgen::JsValue;
+
+use crate::worker::Operation;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ToolSeo {
+    pub operation: Operation,
+    pub path: &'static str,
+    pub nav_label: &'static str,
+    pub option_label: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub action_label: &'static str,
+}
+
+pub const TOOLS: [ToolSeo; 10] = [
+    ToolSeo {
+        operation: Operation::Merge,
+        path: "/merge",
+        nav_label: "Merge",
+        option_label: "Merge — combină PDF-uri",
+        title: "Unește PDF local în browser · PDF Editor Rust/WASM",
+        description: "Combină mai multe fișiere PDF direct în browser cu Rust și WebAssembly. Zero upload pe server, procesare instantanee în Web Worker.",
+        action_label: "Unește documentele",
+    },
+    ToolSeo {
+        operation: Operation::Split,
+        path: "/split",
+        nav_label: "Split",
+        option_label: "Split — extrage intervale",
+        title: "Separă PDF pe intervale de pagini · PDF Editor Rust/WASM",
+        description: "Extrage intervale de pagini dintr-un PDF local în browser prin WebAssembly, fără să încarci documentul pe vreun server.",
+        action_label: "Separă documentul",
+    },
+    ToolSeo {
+        operation: Operation::Compress,
+        path: "/compress",
+        nav_label: "Compress",
+        option_label: "Compress — optimizează dimensiunea",
+        title: "Comprimă și curăță metadate PDF local · PDF Editor Rust/WASM",
+        description: "Optimizează stream-urile PDF și elimină opțional metadatele sensibile direct în browser cu Rust/WASM, fără upload.",
+        action_label: "Optimizează PDF-ul",
+    },
+    ToolSeo {
+        operation: Operation::DeletePages,
+        path: "/delete-pages",
+        nav_label: "Șterge pagini",
+        option_label: "Delete Pages — elimină pagini",
+        title: "Șterge pagini din PDF local · PDF Editor Rust/WASM",
+        description: "Elimină rapid pagini sau intervale dintr-un document PDF direct în browser, complet privat prin WebAssembly.",
+        action_label: "Elimină paginile",
+    },
+    ToolSeo {
+        operation: Operation::Rotate,
+        path: "/rotate",
+        nav_label: "Rotate",
+        option_label: "Rotate — rotește pagini",
+        title: "Rotește pagini PDF la 90°, 180°, 270° · PDF Editor Rust/WASM",
+        description: "Rotește paginile selectate sau întregul PDF direct în browser, păstrând conținutul intact, fără upload extern.",
+        action_label: "Rotește paginile",
+    },
+    ToolSeo {
+        operation: Operation::Reorder,
+        path: "/reorder",
+        nav_label: "Reorder",
+        option_label: "Reorder — reordonează pagini",
+        title: "Reordonează pagini PDF local · PDF Editor Rust/WASM",
+        description: "Rearanjează paginile unui PDF într-o nouă ordine fără pierderi, procesat local în browser prin Rust și WASM.",
+        action_label: "Reordonează documentul",
+    },
+    ToolSeo {
+        operation: Operation::Crop,
+        path: "/crop",
+        nav_label: "Crop",
+        option_label: "Crop — decupează pagini",
+        title: "Decupează pagini PDF (CropBox) · PDF Editor Rust/WASM",
+        description: "Aplică un CropBox precis în puncte PDF pe paginile selectate, direct în browser cu procesare locală WebAssembly.",
+        action_label: "Decupează paginile",
+    },
+    ToolSeo {
+        operation: Operation::Watermark,
+        path: "/watermark",
+        nav_label: "Watermark",
+        option_label: "Watermark — aplică text",
+        title: "Adaugă watermark text pe PDF local · PDF Editor Rust/WASM",
+        description: "Inserează watermark text cu rotație, poziție și opacitate configurabile în content stream-ul PDF, local în browser.",
+        action_label: "Aplică watermark",
+    },
+    ToolSeo {
+        operation: Operation::ExtractText,
+        path: "/extract-text",
+        nav_label: "Extract Text",
+        option_label: "Extract Text — exportă text",
+        title: "Extrage text din PDF în UTF-8 · PDF Editor Rust/WASM",
+        description: "Exportă textul existent din paginile selectate ale unui PDF într-un fișier UTF-8, procesat exclusiv local în browser.",
+        action_label: "Extrage textul",
+    },
+    ToolSeo {
+        operation: Operation::Flatten,
+        path: "/flatten",
+        nav_label: "Flatten",
+        option_label: "Flatten — fixează formulare",
+        title: "Fixează formulare PDF (Flatten AcroForm) · PDF Editor Rust/WASM",
+        description: "Transformă câmpurile de formular AcroForm în conținut permanent păstrând linkurile și adnotările, local în browser.",
+        action_label: "Fixează formularele",
+    },
+];
+
+pub const HOME_TITLE: &str =
+    "PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser";
+pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, rotește, reordonează, decupează, aplică watermark, extrage text și fixează formulare local în browser, fără upload.";
+
+pub fn seo_for(operation: Operation) -> ToolSeo {
+    TOOLS
+        .iter()
+        .copied()
+        .find(|tool| tool.operation == operation)
+        .unwrap_or(TOOLS[0])
+}
+
+pub fn operation_from_path(pathname: &str) -> Operation {
+    let normalized = pathname.trim_end_matches('/');
+    TOOLS
+        .iter()
+        .find(|tool| tool.path == normalized)
+        .map_or(Operation::Merge, |tool| tool.operation)
+}
+
+pub fn initial_operation_from_location() -> Operation {
+    web_sys::window()
+        .and_then(|window| window.location().pathname().ok())
+        .map_or(Operation::Merge, |path| operation_from_path(&path))
+}
+
+pub fn is_account_action_path(pathname: &str) -> bool {
+    matches!(
+        pathname.trim_end_matches('/'),
+        "/verify-email" | "/reset-password"
+    )
+}
+
+pub fn sync_head_and_url(operation: Operation, push_history: bool) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let current_path = window.location().pathname().unwrap_or_default();
+    let is_home = current_path.is_empty() || current_path == "/";
+    let tool = seo_for(operation);
+
+    let (title, description, canonical_path) =
+        if !push_history && is_home && operation == Operation::Merge {
+            (HOME_TITLE, HOME_DESCRIPTION, "/")
+        } else {
+            (tool.title, tool.description, tool.path)
+        };
+
+    if let Some(document) = window.document() {
+        document.set_title(title);
+        set_meta_content(&document, "meta[name=\"description\"]", description);
+        set_meta_content(&document, "meta[property=\"og:title\"]", title);
+        set_meta_content(&document, "meta[property=\"og:description\"]", description);
+        set_meta_content(&document, "meta[name=\"twitter:title\"]", title);
+        set_meta_content(&document, "meta[name=\"twitter:description\"]", description);
+
+        if let Ok(origin) = window.location().origin()
+            && !origin.is_empty()
+            && origin != "null"
+        {
+            let canonical_url = format!("{origin}{canonical_path}");
+            set_canonical(&document, &canonical_url);
+            set_meta_content(&document, "meta[property=\"og:url\"]", &canonical_url);
+        }
+    }
+
+    if push_history
+        && !is_account_action_path(&current_path)
+        && current_path.trim_end_matches('/') != tool.path
+        && let Ok(history) = window.history()
+    {
+        let _ = history.push_state_with_url(&JsValue::NULL, "", Some(tool.path));
+    }
+}
+
+fn set_meta_content(document: &web_sys::Document, selector: &str, content: &str) {
+    if let Ok(Some(element)) = document.query_selector(selector) {
+        let _ = element.set_attribute("content", content);
+    }
+}
+
+fn set_canonical(document: &web_sys::Document, href: &str) {
+    if let Ok(Some(element)) = document.query_selector("link[rel=\"canonical\"]") {
+        let _ = element.set_attribute("href", href);
+    } else if let Some(head) = document.head()
+        && let Ok(link) = document.create_element("link")
+    {
+        let _ = link.set_attribute("rel", "canonical");
+        let _ = link.set_attribute("href", href);
+        let _ = head.append_child(&link);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn resolves_all_tool_routes_roundtrip() {
+        let mut unique_paths = BTreeSet::new();
+        let mut unique_titles = BTreeSet::new();
+        for tool in TOOLS {
+            assert!(tool.path.starts_with('/'));
+            assert_eq!(operation_from_path(tool.path), tool.operation);
+            assert_eq!(
+                operation_from_path(&format!("{}/", tool.path)),
+                tool.operation
+            );
+            assert_eq!(seo_for(tool.operation).path, tool.path);
+            assert!(unique_paths.insert(tool.path));
+            assert!(unique_titles.insert(tool.title));
+            assert!(tool.description.chars().count() >= 70);
+            assert!(tool.description.chars().count() <= 170);
+        }
+        assert_eq!(operation_from_path("/"), Operation::Merge);
+        assert_eq!(operation_from_path("/unknown-route"), Operation::Merge);
+    }
+
+    #[test]
+    fn recognizes_account_action_paths() {
+        assert!(is_account_action_path("/verify-email"));
+        assert!(is_account_action_path("/reset-password/"));
+        assert!(!is_account_action_path("/merge"));
+    }
+}
