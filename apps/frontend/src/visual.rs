@@ -2,7 +2,7 @@
 //! interactive page selection, visual page reordering, drag-to-draw `CropBox`
 //! and `Redact` overlays, and drag-to-place watermark geometry previews.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wasm_bindgen::JsCast;
 use web_sys::{Element, PointerEvent};
@@ -59,6 +59,7 @@ pub fn expand_ranges(ranges: &[PageRange], page_count: u32) -> BTreeSet<u32> {
 pub struct PageSelectorGridProps {
     pub pages: Vec<PageInfo>,
     pub selected: BTreeSet<u32>,
+    pub thumbnails: BTreeMap<u32, String>,
     pub disabled: bool,
     pub on_change: Callback<BTreeSet<u32>>,
 }
@@ -115,6 +116,7 @@ pub fn page_selector_grid(props: &PageSelectorGridProps) -> Html {
                         on_change.emit(next);
                     });
                     let (rw, rh, rx, ry) = thumb_rect(page.width, page.height);
+                    let thumb_url = props.thumbnails.get(&page_num).cloned();
                     html! {
                         <button
                             type="button"
@@ -123,15 +125,24 @@ pub fn page_selector_grid(props: &PageSelectorGridProps) -> Html {
                             disabled={props.disabled}
                             onclick={onclick}
                         >
-                            <svg class="page-thumb" viewBox="0 0 64 64" aria-hidden="true">
-                                <rect
-                                    x={format!("{rx:.1}")}
-                                    y={format!("{ry:.1}")}
-                                    width={format!("{rw:.1}")}
-                                    height={format!("{rh:.1}")}
-                                    class="thumb-paper"
+                            if let Some(url) = thumb_url {
+                                <img
+                                    class="page-thumb-img"
+                                    src={url}
+                                    alt={format!("Previzualizare pagina {page_num}")}
+                                    loading="lazy"
                                 />
-                            </svg>
+                            } else {
+                                <svg class="page-thumb" viewBox="0 0 64 64" aria-hidden="true">
+                                    <rect
+                                        x={format!("{rx:.1}")}
+                                        y={format!("{ry:.1}")}
+                                        width={format!("{rw:.1}")}
+                                        height={format!("{rh:.1}")}
+                                        class="thumb-paper"
+                                    />
+                                </svg>
+                            }
                             <strong>{format!("Pag. {}", page.number)}</strong>
                             <small>{format!("{:.0}×{:.0}", page.width, page.height)}</small>
                             if page.rotation != 0 {
@@ -152,6 +163,7 @@ pub fn page_selector_grid(props: &PageSelectorGridProps) -> Html {
 pub struct ReorderGridProps {
     pub pages: Vec<PageInfo>,
     pub order: Vec<u32>,
+    pub thumbnails: BTreeMap<u32, String>,
     pub disabled: bool,
     pub on_change: Callback<Vec<u32>>,
 }
@@ -219,18 +231,28 @@ pub fn reorder_grid(props: &ReorderGridProps) -> Html {
                             }
                         })
                     };
+                    let thumb_url = props.thumbnails.get(&page_num).cloned();
                     html! {
                         <div class="page-card reorder-card">
                             <span class="pos-badge">{format!("#{}", position + 1)}</span>
-                            <svg class="page-thumb" viewBox="0 0 64 64" aria-hidden="true">
-                                <rect
-                                    x={format!("{rx:.1}")}
-                                    y={format!("{ry:.1}")}
-                                    width={format!("{rw:.1}")}
-                                    height={format!("{rh:.1}")}
-                                    class="thumb-paper"
+                            if let Some(url) = thumb_url {
+                                <img
+                                    class="page-thumb-img"
+                                    src={url}
+                                    alt={format!("Previzualizare pagina {page_num}")}
+                                    loading="lazy"
                                 />
-                            </svg>
+                            } else {
+                                <svg class="page-thumb" viewBox="0 0 64 64" aria-hidden="true">
+                                    <rect
+                                        x={format!("{rx:.1}")}
+                                        y={format!("{ry:.1}")}
+                                        width={format!("{rw:.1}")}
+                                        height={format!("{rh:.1}")}
+                                        class="thumb-paper"
+                                    />
+                                </svg>
+                            }
                             <strong>{format!("Pag. {page_num}")}</strong>
                             <div class="reorder-controls">
                                 <button type="button" class="icon-button" aria-label="Mută la stânga" disabled={props.disabled || position == 0} onclick={move_left}>{"←"}</button>
@@ -248,6 +270,7 @@ pub fn reorder_grid(props: &ReorderGridProps) -> Html {
 pub struct CropPreviewProps {
     pub media_box: PdfRect,
     pub crop_box: Option<PdfRect>,
+    pub preview_image: Option<String>,
     pub disabled: bool,
     pub on_change: Callback<PdfRect>,
 }
@@ -308,6 +331,16 @@ pub fn crop_preview(props: &CropPreviewProps) -> Html {
                 onpointerleave={finish_drag}
             >
                 <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
+                if let Some(url) = props.preview_image.clone() {
+                    <image
+                        href={url}
+                        x="0"
+                        y="0"
+                        width={format!("{width:.1}")}
+                        height={format!("{height:.1}")}
+                        preserveAspectRatio="none"
+                    />
+                }
                 if let Some((cx, cy, cw, ch)) = crop_rect {
                     <rect
                         x={format!("{cx:.1}")}
@@ -326,6 +359,7 @@ pub fn crop_preview(props: &CropPreviewProps) -> Html {
 pub struct WatermarkPreviewProps {
     pub media_box: PdfRect,
     pub options: Option<WatermarkOptions>,
+    pub preview_image: Option<String>,
     pub disabled: bool,
     pub on_move: Callback<(f32, f32)>,
 }
@@ -402,6 +436,16 @@ pub fn watermark_preview(props: &WatermarkPreviewProps) -> Html {
                 onpointerleave={stop_drag}
             >
                 <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
+                if let Some(url) = props.preview_image.clone() {
+                    <image
+                        href={url}
+                        x="0"
+                        y="0"
+                        width={format!("{width:.1}")}
+                        height={format!("{height:.1}")}
+                        preserveAspectRatio="none"
+                    />
+                }
                 {overlay}
             </svg>
         </div>
@@ -413,6 +457,7 @@ pub struct RedactPreviewProps {
     pub page_number: u32,
     pub media_box: PdfRect,
     pub regions: Vec<RedactionRegion>,
+    pub preview_image: Option<String>,
     pub disabled: bool,
     pub on_add_region: Callback<RedactionRegion>,
 }
@@ -492,6 +537,16 @@ pub fn redact_preview(props: &RedactPreviewProps) -> Html {
                 onpointerleave={commit_drag}
             >
                 <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
+                if let Some(url) = props.preview_image.clone() {
+                    <image
+                        href={url}
+                        x="0"
+                        y="0"
+                        width={format!("{width:.1}")}
+                        height={format!("{height:.1}")}
+                        preserveAspectRatio="none"
+                    />
+                }
                 {page_boxes.into_iter().map(|(x, y, w, h)| html! {
                     <rect
                         x={format!("{x:.1}")}
@@ -509,6 +564,107 @@ pub fn redact_preview(props: &RedactPreviewProps) -> Html {
                         height={format!("{h:.1}")}
                         class="preview-crop"
                     />
+                }
+            </svg>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SignPreviewProps {
+    pub page_number: u32,
+    pub media_box: PdfRect,
+    pub stamp_rect: Option<PdfRect>,
+    pub signer_name: String,
+    pub preview_image: Option<String>,
+    pub disabled: bool,
+    pub on_change: Callback<PdfRect>,
+}
+
+#[function_component(SignPreview)]
+pub fn sign_preview(props: &SignPreviewProps) -> Html {
+    let media = props.media_box;
+    let width = (media.right - media.left).max(1.0);
+    let height = (media.top - media.bottom).max(1.0);
+    let view_box = format!("0 0 {width:.1} {height:.1}");
+    let drag_origin = use_state(|| None::<(f32, f32)>);
+
+    let onpointerdown = {
+        let drag_origin = drag_origin.clone();
+        let disabled = props.disabled;
+        Callback::from(move |event: PointerEvent| {
+            if disabled {
+                return;
+            }
+            if let Some(point) = pointer_to_pdf_coords(&event, media) {
+                event.prevent_default();
+                drag_origin.set(Some(point));
+            }
+        })
+    };
+    let onpointermove = {
+        let drag_origin = drag_origin.clone();
+        let on_change = props.on_change.clone();
+        Callback::from(move |event: PointerEvent| {
+            let Some((x0, y0)) = *drag_origin else {
+                return;
+            };
+            if let Some((x1, y1)) = pointer_to_pdf_coords(&event, media)
+                && let Some(rect) = normalized_rect(x0, y0, x1, y1, media)
+                && rect.right - rect.left >= 40.0
+                && rect.top - rect.bottom >= 20.0
+            {
+                on_change.emit(rect);
+            }
+        })
+    };
+    let stop_drag = {
+        let drag_origin = drag_origin.clone();
+        Callback::from(move |_: PointerEvent| drag_origin.set(None))
+    };
+
+    let stamp_svg = props.stamp_rect.map(|rect| pdf_rect_to_svg(rect, media));
+
+    html! {
+        <div class="preview-box" aria-label="Poziționare ștampilă semnătură">
+            <span class="field-label">{format!("Pagina {} · trage pe pagină pentru a poziționa ștampila de semnătură", props.page_number)}</span>
+            <svg
+                class="preview-svg interactive-svg"
+                viewBox={view_box}
+                role="img"
+                aria-label="Diagramă ștampilă semnătură"
+                onpointerdown={onpointerdown}
+                onpointermove={onpointermove}
+                onpointerup={stop_drag.clone()}
+                onpointerleave={stop_drag}
+            >
+                <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
+                if let Some(url) = props.preview_image.clone() {
+                    <image
+                        href={url}
+                        x="0"
+                        y="0"
+                        width={format!("{width:.1}")}
+                        height={format!("{height:.1}")}
+                        preserveAspectRatio="none"
+                    />
+                }
+                if let Some((sx, sy, sw, sh)) = stamp_svg {
+                    <rect
+                        x={format!("{sx:.1}")}
+                        y={format!("{sy:.1}")}
+                        width={format!("{sw:.1}")}
+                        height={format!("{sh:.1}")}
+                        class="preview-sign"
+                    />
+                    <text
+                        x={format!("{:.1}", sx + 6.0)}
+                        y={format!("{:.1}", sy + (sh * 0.55).min(24.0))}
+                        font-size={format!("{:.1}", (sh * 0.24).clamp(7.0, 12.0))}
+                        class="preview-sign-text"
+                    >
+                        {if props.signer_name.trim().is_empty() { "Semnat digital" } else { props.signer_name.trim() }}
+                    </text>
                 }
             </svg>
         </div>

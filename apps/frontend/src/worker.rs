@@ -30,6 +30,12 @@ pub enum Operation {
     UpdateMetadata,
     Redact,
     ExtractImages,
+    RenderPages,
+    Encrypt,
+    Decrypt,
+    Sign,
+    VerifySignatures,
+    BundleZip,
     Inspect,
     Unknown,
 }
@@ -52,6 +58,12 @@ impl Operation {
             Self::UpdateMetadata => "update_metadata",
             Self::Redact => "redact",
             Self::ExtractImages => "extract_images",
+            Self::RenderPages => "render_pages",
+            Self::Encrypt => "encrypt",
+            Self::Decrypt => "decrypt",
+            Self::Sign => "sign",
+            Self::VerifySignatures => "verify_signatures",
+            Self::BundleZip => "bundle_zip",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -74,6 +86,12 @@ impl Operation {
             "update_metadata" => Self::UpdateMetadata,
             "redact" => Self::Redact,
             "extract_images" => Self::ExtractImages,
+            "render_pages" => Self::RenderPages,
+            "encrypt" => Self::Encrypt,
+            "decrypt" => Self::Decrypt,
+            "sign" => Self::Sign,
+            "verify_signatures" => Self::VerifySignatures,
+            "bundle_zip" => Self::BundleZip,
             "inspect" => Self::Inspect,
             _ => Self::Unknown,
         }
@@ -223,11 +241,111 @@ pub struct DocumentMetadata {
     pub producer: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderOptions {
+    pub dpi: f32,
+    pub max_dimension_px: Option<u32>,
+    pub transparent_background: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct PdfPermissions {
+    pub allow_print: bool,
+    pub allow_high_quality_print: bool,
+    pub allow_copy: bool,
+    pub allow_modify: bool,
+    pub allow_annotate: bool,
+    pub allow_fill_forms: bool,
+    pub allow_assemble: bool,
+}
+
+impl Default for PdfPermissions {
+    fn default() -> Self {
+        Self {
+            allow_print: true,
+            allow_high_quality_print: true,
+            allow_copy: false,
+            allow_modify: false,
+            allow_annotate: false,
+            allow_fill_forms: true,
+            allow_assemble: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EncryptOptions {
+    pub user_password: String,
+    pub owner_password: String,
+    pub permissions: PdfPermissions,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisibleSignatureStamp {
+    pub page: u32,
+    pub rectangle: PdfRect,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SignOptions {
+    pub signer_name: String,
+    pub organization: Option<String>,
+    pub reason: Option<String>,
+    pub location: Option<String>,
+    pub contact_info: Option<String>,
+    pub private_key_pem: Option<String>,
+    pub certificate_pem: Option<String>,
+    pub visible_stamp: Option<VisibleSignatureStamp>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct CertificateSummary {
+    pub subject: String,
+    pub issuer: String,
+    pub serial_hex: String,
+    pub not_before: String,
+    pub not_after: String,
+    pub sha256_fingerprint: String,
+    pub is_self_signed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct VerifiedSignature {
+    pub field_name: String,
+    pub filter: Option<String>,
+    pub sub_filter: Option<String>,
+    pub claimed_name: Option<String>,
+    pub reason: Option<String>,
+    pub location: Option<String>,
+    pub signing_time: Option<String>,
+    pub algorithm: String,
+    pub byte_range: Option<[usize; 4]>,
+    pub byte_range_valid: bool,
+    pub covers_whole_document: bool,
+    pub integrity_valid: bool,
+    pub chain_valid: bool,
+    pub trusted_by_root: bool,
+    pub chain_subjects: Vec<String>,
+    pub certificate: Option<CertificateSummary>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct SignatureVerificationReport {
+    pub signature_count: usize,
+    pub all_intact: bool,
+    pub signatures: Vec<VerifiedSignature>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct DocumentInfo {
     pub pdf_version: String,
     pub page_count: u32,
     pub file_size_bytes: usize,
+    #[serde(default)]
+    pub encrypted: bool,
     pub has_acroform: bool,
     pub widget_count: usize,
     pub pages: Vec<PageInfo>,
@@ -312,6 +430,37 @@ pub enum WorkerRequest {
         document: Uint8Array,
         ranges: Vec<PageRange>,
     },
+    RenderPages {
+        request_id: String,
+        document: Uint8Array,
+        ranges: Vec<PageRange>,
+        options: RenderOptions,
+    },
+    Encrypt {
+        request_id: String,
+        document: Uint8Array,
+        options: EncryptOptions,
+    },
+    Decrypt {
+        request_id: String,
+        document: Uint8Array,
+        password: String,
+    },
+    Sign {
+        request_id: String,
+        document: Uint8Array,
+        options: SignOptions,
+    },
+    VerifySignatures {
+        request_id: String,
+        document: Uint8Array,
+        trusted_roots_pem: Option<String>,
+    },
+    BundleZip {
+        request_id: String,
+        archive_name: String,
+        files: Vec<(String, Uint8Array)>,
+    },
     Inspect {
         request_id: String,
         document: Uint8Array,
@@ -336,6 +485,12 @@ impl WorkerRequest {
             | Self::UpdateMetadata { request_id, .. }
             | Self::Redact { request_id, .. }
             | Self::ExtractImages { request_id, .. }
+            | Self::RenderPages { request_id, .. }
+            | Self::Encrypt { request_id, .. }
+            | Self::Decrypt { request_id, .. }
+            | Self::Sign { request_id, .. }
+            | Self::VerifySignatures { request_id, .. }
+            | Self::BundleZip { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -357,6 +512,12 @@ impl WorkerRequest {
             Self::UpdateMetadata { .. } => "update_metadata",
             Self::Redact { .. } => "redact",
             Self::ExtractImages { .. } => "extract_images",
+            Self::RenderPages { .. } => "render_pages",
+            Self::Encrypt { .. } => "encrypt",
+            Self::Decrypt { .. } => "decrypt",
+            Self::Sign { .. } => "sign",
+            Self::VerifySignatures { .. } => "verify_signatures",
+            Self::BundleZip { .. } => "bundle_zip",
             Self::Inspect { .. } => "inspect",
         }
     }
@@ -373,6 +534,11 @@ pub struct OperationOptions {
     pub page_numbers: Option<PageNumberOptions>,
     pub metadata: Option<MetadataUpdate>,
     pub redactions: Vec<RedactionRegion>,
+    pub render: Option<RenderOptions>,
+    pub encrypt: Option<EncryptOptions>,
+    pub decrypt_password: Option<String>,
+    pub sign: Option<SignOptions>,
+    pub trusted_roots_pem: Option<String>,
 }
 
 #[derive(Debug)]
@@ -384,6 +550,10 @@ pub enum WorkerResponse {
     },
     Inspected {
         info: DocumentInfo,
+    },
+    Verified {
+        report: SignatureVerificationReport,
+        duration_ms: u64,
     },
     Error {
         operation: Operation,
@@ -400,6 +570,7 @@ pub struct WorkerFile {
     pub mime_type: String,
     pub bytes: Uint8Array,
     pub size_bytes: u32,
+    pub page_number: Option<u32>,
 }
 
 type PendingMap = Rc<RefCell<HashMap<String, Callback<Result<WorkerResponse, String>>>>>;
@@ -542,13 +713,50 @@ fn build_single_request(
             document,
             regions: options.redactions,
         }),
+        other => build_security_or_render_request(other, request_id, document, options),
+    }
+}
+
+fn build_security_or_render_request(
+    operation: Operation,
+    request_id: String,
+    document: Uint8Array,
+    options: OperationOptions,
+) -> Result<WorkerRequest, String> {
+    match operation {
+        Operation::RenderPages => Ok(WorkerRequest::RenderPages {
+            request_id,
+            document,
+            ranges: options.ranges,
+            options: options.render.ok_or("Opțiunile de randare lipsesc.")?,
+        }),
+        Operation::Encrypt => Ok(WorkerRequest::Encrypt {
+            request_id,
+            document,
+            options: options.encrypt.ok_or("Opțiunile de criptare lipsesc.")?,
+        }),
+        Operation::Decrypt => Ok(WorkerRequest::Decrypt {
+            request_id,
+            document,
+            password: options
+                .decrypt_password
+                .ok_or("Parola de decriptare lipsește.")?,
+        }),
+        Operation::Sign => Ok(WorkerRequest::Sign {
+            request_id,
+            document,
+            options: options.sign.ok_or("Opțiunile de semnare lipsesc.")?,
+        }),
+        Operation::VerifySignatures => Ok(WorkerRequest::VerifySignatures {
+            request_id,
+            document,
+            trusted_roots_pem: options.trusted_roots_pem,
+        }),
         Operation::Inspect => Ok(WorkerRequest::Inspect {
             request_id,
             document,
         }),
-        Operation::Merge | Operation::ImagesToPdf | Operation::Unknown => {
-            Err("Operația nu este suportată.".to_owned())
-        }
+        _ => Err("Operația nu este suportată.".to_owned()),
     }
 }
 
@@ -559,6 +767,45 @@ pub async fn read_inspect_request(file: File) -> Result<WorkerRequest, String> {
     Ok(WorkerRequest::Inspect {
         request_id: uuid::Uuid::new_v4().to_string(),
         document: Uint8Array::new(&buffer),
+    })
+}
+
+pub async fn read_render_preview_request(
+    file: File,
+    ranges: Vec<PageRange>,
+    max_dimension_px: u32,
+) -> Result<WorkerRequest, String> {
+    let buffer = JsFuture::from(file.array_buffer())
+        .await
+        .map_err(|error| format!("Nu am putut citi {}: {error:?}", file.name()))?;
+    Ok(WorkerRequest::RenderPages {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        document: Uint8Array::new(&buffer),
+        ranges,
+        options: RenderOptions {
+            dpi: 110.0,
+            max_dimension_px: Some(max_dimension_px),
+            transparent_background: false,
+        },
+    })
+}
+
+pub async fn read_zip_request(
+    archive_name: String,
+    files: Vec<File>,
+) -> Result<WorkerRequest, String> {
+    let mut items = Vec::with_capacity(files.len());
+    for file in files {
+        let name = file.name();
+        let buffer = JsFuture::from(file.array_buffer())
+            .await
+            .map_err(|error| format!("Nu am putut citi {name}: {error:?}"))?;
+        items.push((name, Uint8Array::new(&buffer)));
+    }
+    Ok(WorkerRequest::BundleZip {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        archive_name,
+        files: items,
     })
 }
 
@@ -674,11 +921,13 @@ fn parse_worker_response(data: &JsValue) -> Result<WorkerResponse, String> {
                     "Fișierul returnat nu are un buffer Uint8Array valid.".to_owned()
                 })?;
                 let size_bytes = bytes.byte_length();
+                let page_number = get_u64(&item, "page_number").and_then(|n| u32::try_from(n).ok());
                 files.push(WorkerFile {
                     name,
                     mime_type,
                     bytes,
                     size_bytes,
+                    page_number,
                 });
             }
             Ok(WorkerResponse::Success {
@@ -693,6 +942,17 @@ fn parse_worker_response(data: &JsValue) -> Result<WorkerResponse, String> {
             let info = serde_wasm_bindgen::from_value::<DocumentInfo>(info_value)
                 .map_err(|error| format!("Metadate PDF invalide: {error}"))?;
             Ok(WorkerResponse::Inspected { info })
+        }
+        "verified" => {
+            let report_value = Reflect::get(data, &JsValue::from_str("report"))
+                .map_err(|error| format!("Răspuns verificare invalid: {error:?}"))?;
+            let report =
+                serde_wasm_bindgen::from_value::<SignatureVerificationReport>(report_value)
+                    .map_err(|error| format!("Raport semnături invalid: {error}"))?;
+            Ok(WorkerResponse::Verified {
+                report,
+                duration_ms,
+            })
         }
         "error" => {
             let message =
@@ -749,6 +1009,14 @@ impl WorkerRequest {
             } => {
                 attach_buffer_list(&message, &transfer, "images", images)?;
                 set(&message, "options", &images_options_to_js(options)?.into())?;
+            }
+            Self::BundleZip {
+                archive_name,
+                files,
+                ..
+            } => {
+                set(&message, "archive_name", &JsValue::from_str(&archive_name))?;
+                attach_zip_entries(&message, &transfer, files)?;
             }
             other => attach_single_document_request(&message, &transfer, other)?,
         }
@@ -846,8 +1114,170 @@ fn attach_single_document_request(
             attach_document(message, transfer, &document)?;
             set(message, "options", &compress_to_js(options)?.into())
         }
-        WorkerRequest::Merge { .. } | WorkerRequest::ImagesToPdf { .. } => Ok(()),
+        other => attach_extended_document_request(message, transfer, other),
     }
+}
+
+fn attach_extended_document_request(
+    message: &Object,
+    transfer: &Array,
+    request: WorkerRequest,
+) -> Result<(), String> {
+    match request {
+        WorkerRequest::RenderPages {
+            document,
+            ranges,
+            options,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())?;
+            set(message, "options", &render_options_to_js(options)?.into())
+        }
+        WorkerRequest::Encrypt {
+            document, options, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "options", &encrypt_options_to_js(&options)?.into())
+        }
+        WorkerRequest::Decrypt {
+            document, password, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "password", &JsValue::from_str(&password))
+        }
+        WorkerRequest::Sign {
+            document, options, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "options", &sign_options_to_js(&options)?.into())
+        }
+        WorkerRequest::VerifySignatures {
+            document,
+            trusted_roots_pem,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            if let Some(roots) = trusted_roots_pem {
+                set(message, "trusted_roots_pem", &JsValue::from_str(&roots))?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn attach_zip_entries(
+    message: &Object,
+    transfer: &Array,
+    files: Vec<(String, Uint8Array)>,
+) -> Result<(), String> {
+    let entries = Array::new();
+    for (name, bytes) in files {
+        let item = Object::new();
+        transfer.push(&bytes.buffer());
+        set(&item, "name", &JsValue::from_str(&name))?;
+        set(&item, "bytes", bytes.as_ref())?;
+        entries.push(&item);
+    }
+    set(message, "files", &entries.into())
+}
+
+fn render_options_to_js(options: RenderOptions) -> Result<Object, String> {
+    let value = Object::new();
+    set(&value, "dpi", &options.dpi.into())?;
+    if let Some(max_dim) = options.max_dimension_px {
+        set(&value, "max_dimension_px", &max_dim.into())?;
+    }
+    set(
+        &value,
+        "transparent_background",
+        &options.transparent_background.into(),
+    )?;
+    Ok(value)
+}
+
+fn encrypt_options_to_js(options: &EncryptOptions) -> Result<Object, String> {
+    let perms = Object::new();
+    set(
+        &perms,
+        "allow_print",
+        &options.permissions.allow_print.into(),
+    )?;
+    set(
+        &perms,
+        "allow_high_quality_print",
+        &options.permissions.allow_high_quality_print.into(),
+    )?;
+    set(&perms, "allow_copy", &options.permissions.allow_copy.into())?;
+    set(
+        &perms,
+        "allow_modify",
+        &options.permissions.allow_modify.into(),
+    )?;
+    set(
+        &perms,
+        "allow_annotate",
+        &options.permissions.allow_annotate.into(),
+    )?;
+    set(
+        &perms,
+        "allow_fill_forms",
+        &options.permissions.allow_fill_forms.into(),
+    )?;
+    set(
+        &perms,
+        "allow_assemble",
+        &options.permissions.allow_assemble.into(),
+    )?;
+
+    let value = Object::new();
+    set(
+        &value,
+        "user_password",
+        &JsValue::from_str(&options.user_password),
+    )?;
+    set(
+        &value,
+        "owner_password",
+        &JsValue::from_str(&options.owner_password),
+    )?;
+    set(&value, "permissions", &perms.into())?;
+    Ok(value)
+}
+
+fn sign_options_to_js(options: &SignOptions) -> Result<Object, String> {
+    let value = Object::new();
+    set(
+        &value,
+        "signer_name",
+        &JsValue::from_str(&options.signer_name),
+    )?;
+    for (key, maybe) in [
+        ("organization", options.organization.as_deref()),
+        ("reason", options.reason.as_deref()),
+        ("location", options.location.as_deref()),
+        ("contact_info", options.contact_info.as_deref()),
+        ("private_key_pem", options.private_key_pem.as_deref()),
+        ("certificate_pem", options.certificate_pem.as_deref()),
+    ] {
+        if let Some(text) = maybe
+            && !text.trim().is_empty()
+        {
+            set(&value, key, &JsValue::from_str(text))?;
+        }
+    }
+    if let Some(stamp) = options.visible_stamp {
+        let stamp_obj = Object::new();
+        set(&stamp_obj, "page", &stamp.page.into())?;
+        set(
+            &stamp_obj,
+            "rectangle",
+            &rectangle_to_js(stamp.rectangle)?.into(),
+        )?;
+        set(&value, "visible_stamp", &stamp_obj.into())?;
+    }
+    Ok(value)
 }
 
 fn compress_to_js(options: CompressOptions) -> Result<Object, String> {

@@ -1,13 +1,17 @@
 mod auth;
+mod panels;
 mod seo;
 mod visual;
 mod worker;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use auth::{AuthPanel, AuthSession};
 use gloo::events::EventListener;
 use gloo::net::http::Request;
+use panels::{
+    DecryptPanel, EncryptPanel, RenderPagesPanel, SignPanel, VerifyInputPanel, VerifyReportPanel,
+};
 use seo::{
     TOOLS, initial_operation_from_location, operation_from_path, seo_for, sync_head_and_url,
 };
@@ -22,22 +26,26 @@ use web_sys::{
     InputEvent, MouseEvent, Url,
 };
 use worker::{
-    CompressOptions, DocumentInfo, ImagePageSize, ImagesToPdfOptions, MetadataUpdate, Operation,
-    OperationOptions, PageNumberOptions, PageNumberPosition, PageRange, PdfRect, RedactionRegion,
-    WatermarkOptions, WorkerResponse,
+    CompressOptions, DocumentInfo, EncryptOptions, ImagePageSize, ImagesToPdfOptions,
+    MetadataUpdate, Operation, OperationOptions, PageNumberOptions, PageNumberPosition, PageRange,
+    PdfPermissions, PdfRect, RedactionRegion, RenderOptions, SignOptions,
+    SignatureVerificationReport, VisibleSignatureStamp, WatermarkOptions, WorkerResponse,
 };
 use yew::prelude::*;
 
 const MAX_WATERMARK_CHARS: usize = 256;
 
-const CHAIN_TARGETS: [(Operation, &str); 8] = [
+const CHAIN_TARGETS: [(Operation, &str); 11] = [
     (Operation::Compress, "Compress"),
     (Operation::Watermark, "Watermark"),
     (Operation::PageNumbers, "Numerotare"),
     (Operation::Redact, "Redact"),
+    (Operation::Sign, "Semnează"),
+    (Operation::VerifySignatures, "Verifică"),
+    (Operation::Encrypt, "Protejează"),
+    (Operation::RenderPages, "PDF → PNG"),
     (Operation::Split, "Split"),
     (Operation::Rotate, "Rotate"),
-    (Operation::UpdateMetadata, "Metadate"),
     (Operation::ExtractImages, "Extrage imagini"),
 ];
 
@@ -47,6 +55,7 @@ struct DownloadFile {
     url: String,
     size_bytes: u64,
     chain_pdf: Option<File>,
+    raw_file: Option<File>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -64,6 +73,8 @@ fn app() -> Html {
     let drag_active = use_state(|| false);
     let doc_info = use_state(|| None::<DocumentInfo>);
     let inspecting = use_state(|| false);
+    let page_thumbnails = use_state(BTreeMap::<u32, String>::new);
+    let active_preview_url = use_state(|| None::<String>);
     let range_text = use_state(|| "1-1".to_owned());
     let angle_degrees = use_state(|| 90_i16);
     let order_text = use_state(String::new);
@@ -87,6 +98,25 @@ fn app() -> Html {
     let redact_page = use_state(|| 1_u32);
     let redact_box_text = use_state(|| "72, 680, 320, 740".to_owned());
     let redaction_regions = use_state(Vec::<RedactionRegion>::new);
+    let render_dpi = use_state(|| "144".to_owned());
+    let render_transparent = use_state(|| false);
+    let enc_user_pass = use_state(String::new);
+    let enc_owner_pass = use_state(String::new);
+    let enc_permissions = use_state(PdfPermissions::default);
+    let dec_password = use_state(String::new);
+    let sign_name = use_state(String::new);
+    let sign_org = use_state(String::new);
+    let sign_reason = use_state(String::new);
+    let sign_location = use_state(String::new);
+    let sign_key_pem = use_state(String::new);
+    let sign_cert_pem = use_state(String::new);
+    let sign_visible = use_state(|| true);
+    let sign_stamp_page = use_state(|| 1_u32);
+    let sign_stamp_box = use_state(|| "340, 48, 555, 128".to_owned());
+    let verify_roots_pem = use_state(String::new);
+    let verify_report = use_state(|| None::<(SignatureVerificationReport, u64)>);
+    let zip_download = use_state(|| None::<DownloadFile>);
+    let zipping = use_state(|| false);
     let busy = use_state(|| false);
     let error = use_state(|| None::<String>);
     let downloads = use_state(Vec::<DownloadFile>::new);
@@ -203,6 +233,149 @@ fn app() -> Html {
         });
     }
 
+    // Render real PDF page thumbnails via hayro for visual grids (first 24 pages, 180px max edge).
+    {
+        let primary_file = files.first().cloned();
+        let info_snapshot = (*doc_info).clone();
+        let current_op = *operation;
+        let page_thumbnails = page_thumbnails.clone();
+        let thumb_key = primary_file
+            .as_ref()
+            .zip(info_snapshot.as_ref())
+            .map(|(f, info)| {
+                (
+                    f.name(),
+                    f.size().to_bits(),
+                    info.page_count,
+                    info.encrypted,
+                    current_op,
+                )
+            });
+        use_effect_with(thumb_key, move |_| {
+            let needs_grid = matches!(
+                current_op,
+                Operation::Split
+                    | Operation::DeletePages
+                    | Operation::Rotate
+                    | Operation::Reorder
+                    | Operation::Crop
+                    | Operation::Watermark
+                    | Operation::ExtractText
+                    | Operation::ExtractImages
+                    | Operation::PageNumbers
+                    | Operation::RenderPages
+            );
+            revoke_map_urls(&page_thumbnails);
+            page_thumbnails.set(BTreeMap::new());
+            if needs_grid
+                && let Some(file) = primary_file
+                && let Some(info) = info_snapshot
+                && !info.encrypted
+                && info.page_count > 0
+            {
+                let end = info.page_count.min(24);
+                let page_thumbnails = page_thumbnails.clone();
+                spawn_local(async move {
+                    let Ok(req) = worker::read_render_preview_request(
+                        file,
+                        vec![PageRange { start: 1, end }],
+                        180,
+                    )
+                    .await
+                    else {
+                        return;
+                    };
+                    let cb = Callback::from(move |response: Result<WorkerResponse, String>| {
+                        if let Ok(WorkerResponse::Success { files, .. }) = response {
+                            let mut next = BTreeMap::new();
+                            for item in files {
+                                if let Some(page_num) = item.page_number
+                                    && let Ok(url) = bytes_to_blob_url(&item.bytes, &item.mime_type)
+                                {
+                                    next.insert(page_num, url);
+                                }
+                            }
+                            revoke_map_urls(&page_thumbnails);
+                            page_thumbnails.set(next);
+                        }
+                    });
+                    let _ = worker::dispatch(req, cb);
+                });
+            }
+            || ()
+        });
+    }
+
+    // Render crisp active-page preview via hayro behind interactive SVG overlays.
+    {
+        let primary_file = files.first().cloned();
+        let info_snapshot = (*doc_info).clone();
+        let current_op = *operation;
+        let target_page = if current_op == Operation::Redact {
+            (*redact_page).max(1)
+        } else if current_op == Operation::Sign {
+            (*sign_stamp_page).max(1)
+        } else {
+            1
+        };
+        let active_preview_url = active_preview_url.clone();
+        let preview_key = primary_file
+            .as_ref()
+            .zip(info_snapshot.as_ref())
+            .map(|(f, info)| {
+                (
+                    f.name(),
+                    f.size().to_bits(),
+                    info.page_count,
+                    info.encrypted,
+                    current_op,
+                    target_page,
+                )
+            });
+        use_effect_with(preview_key, move |_| {
+            let needs_overlay = matches!(
+                current_op,
+                Operation::Crop | Operation::Watermark | Operation::Redact | Operation::Sign
+            );
+            revoke_opt_url(&active_preview_url);
+            active_preview_url.set(None);
+            if needs_overlay
+                && let Some(file) = primary_file
+                && let Some(info) = info_snapshot
+                && !info.encrypted
+                && info.page_count > 0
+            {
+                let clamped = target_page.clamp(1, info.page_count);
+                let active_preview_url = active_preview_url.clone();
+                spawn_local(async move {
+                    let Ok(req) = worker::read_render_preview_request(
+                        file,
+                        vec![PageRange {
+                            start: clamped,
+                            end: clamped,
+                        }],
+                        820,
+                    )
+                    .await
+                    else {
+                        return;
+                    };
+                    let cb = Callback::from(move |response: Result<WorkerResponse, String>| {
+                        if let Ok(WorkerResponse::Success { files, .. }) = response
+                            && let Some(first) = files.into_iter().next()
+                            && let Ok(url) = bytes_to_blob_url(&first.bytes, &first.mime_type)
+                        {
+                            revoke_opt_url(&active_preview_url);
+                            active_preview_url.set(Some(url));
+                        }
+                    });
+                    let _ = worker::dispatch(req, cb);
+                });
+            }
+            || ()
+        });
+    }
+
     let select_operation = {
         let operation = operation.clone();
         let files = files.clone();
@@ -213,6 +386,9 @@ fn app() -> Html {
         let order_text = order_text.clone();
         let redact_page = redact_page.clone();
         let redaction_regions = redaction_regions.clone();
+        let sign_stamp_page = sign_stamp_page.clone();
+        let verify_report = verify_report.clone();
+        let zip_download = zip_download.clone();
         let error = error.clone();
         Callback::from(move |next: Operation| {
             operation.set(next);
@@ -224,7 +400,11 @@ fn app() -> Html {
             });
             order_text.set(String::new());
             redact_page.set(1);
+            sign_stamp_page.set(1);
             redaction_regions.set(Vec::new());
+            verify_report.set(None);
+            revoke_opt_download(&zip_download);
+            zip_download.set(None);
             files.set(Vec::new());
             doc_info.set(None);
             error.set(None);
@@ -243,7 +423,10 @@ fn app() -> Html {
         let range_text = range_text.clone();
         let order_text = order_text.clone();
         let redact_page = redact_page.clone();
+        let sign_stamp_page = sign_stamp_page.clone();
         let redaction_regions = redaction_regions.clone();
+        let verify_report = verify_report.clone();
+        let zip_download = zip_download.clone();
         let error = error.clone();
         Callback::from(move |(next, file): (Operation, File)| {
             operation.set(next);
@@ -255,7 +438,11 @@ fn app() -> Html {
             });
             order_text.set(String::new());
             redact_page.set(1);
+            sign_stamp_page.set(1);
             redaction_regions.set(Vec::new());
+            verify_report.set(None);
+            revoke_opt_download(&zip_download);
+            zip_download.set(None);
             doc_info.set(None);
             error.set(None);
             process_summary.set(None);
@@ -425,6 +612,24 @@ fn app() -> Html {
         let meta_producer = meta_producer.clone();
         let meta_clear_xmp = meta_clear_xmp.clone();
         let redaction_regions = redaction_regions.clone();
+        let render_dpi = render_dpi.clone();
+        let render_transparent = render_transparent.clone();
+        let enc_user_pass = enc_user_pass.clone();
+        let enc_owner_pass = enc_owner_pass.clone();
+        let enc_permissions = enc_permissions.clone();
+        let dec_password = dec_password.clone();
+        let sign_name = sign_name.clone();
+        let sign_org = sign_org.clone();
+        let sign_reason = sign_reason.clone();
+        let sign_location = sign_location.clone();
+        let sign_key_pem = sign_key_pem.clone();
+        let sign_cert_pem = sign_cert_pem.clone();
+        let sign_visible = sign_visible.clone();
+        let sign_stamp_page = sign_stamp_page.clone();
+        let sign_stamp_box = sign_stamp_box.clone();
+        let verify_roots_pem = verify_roots_pem.clone();
+        let verify_report = verify_report.clone();
+        let zip_download = zip_download.clone();
         let busy = busy.clone();
         let error = error.clone();
         let downloads = downloads.clone();
@@ -454,6 +659,7 @@ fn app() -> Html {
                         | Operation::ExtractText
                         | Operation::ExtractImages
                         | Operation::PageNumbers
+                        | Operation::RenderPages
                 ) && !range_text.trim().is_empty())
             {
                 match parse_ranges(&range_text) {
@@ -552,11 +758,74 @@ fn app() -> Html {
             let compress = CompressOptions {
                 strip_metadata: *strip_metadata,
             };
+            let render = if current_operation == Operation::RenderPages {
+                let dpi = render_dpi.trim().parse::<f32>().unwrap_or(144.0);
+                Some(RenderOptions {
+                    dpi,
+                    max_dimension_px: None,
+                    transparent_background: *render_transparent,
+                })
+            } else {
+                None
+            };
+            let encrypt = if current_operation == Operation::Encrypt {
+                if enc_user_pass.is_empty() && enc_owner_pass.is_empty() {
+                    error.set(Some(
+                        "Introdu cel puțin o parolă User sau o parolă Owner.".to_owned(),
+                    ));
+                    return;
+                }
+                Some(EncryptOptions {
+                    user_password: (*enc_user_pass).clone(),
+                    owner_password: (*enc_owner_pass).clone(),
+                    permissions: *enc_permissions,
+                })
+            } else {
+                None
+            };
+            let decrypt_password =
+                (current_operation == Operation::Decrypt).then(|| (*dec_password).clone());
+            let sign = if current_operation == Operation::Sign {
+                let visible_stamp = if *sign_visible {
+                    match parse_rectangle(&sign_stamp_box) {
+                        Ok(rectangle) => Some(VisibleSignatureStamp {
+                            page: (*sign_stamp_page).max(1),
+                            rectangle,
+                        }),
+                        Err(message) => {
+                            error.set(Some(message));
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                Some(SignOptions {
+                    signer_name: (*sign_name).clone(),
+                    organization: non_empty(&sign_org),
+                    reason: non_empty(&sign_reason),
+                    location: non_empty(&sign_location),
+                    contact_info: None,
+                    private_key_pem: non_empty(&sign_key_pem),
+                    certificate_pem: non_empty(&sign_cert_pem),
+                    visible_stamp,
+                })
+            } else {
+                None
+            };
+            let trusted_roots_pem = if current_operation == Operation::VerifySignatures {
+                non_empty(&verify_roots_pem)
+            } else {
+                None
+            };
             let input_bytes = total_file_bytes(&selected_files);
 
             busy.set(true);
             error.set(None);
             process_summary.set(None);
+            verify_report.set(None);
+            revoke_opt_download(&zip_download);
+            zip_download.set(None);
             revoke_downloads(&downloads);
             downloads.set(Vec::new());
 
@@ -564,6 +833,7 @@ fn app() -> Html {
             let error = error.clone();
             let downloads = downloads.clone();
             let process_summary = process_summary.clone();
+            let verify_report = verify_report.clone();
             spawn_local(async move {
                 let request = match worker::read_request(
                     current_operation,
@@ -579,6 +849,11 @@ fn app() -> Html {
                         page_numbers,
                         metadata,
                         redactions,
+                        render,
+                        encrypt,
+                        decrypt_password,
+                        sign,
+                        trusted_roots_pem,
                     },
                 )
                 .await
@@ -628,6 +903,13 @@ fn app() -> Html {
                             callback_error.set(Some(message));
                             report_telemetry(operation, "error", duration_ms);
                         }
+                        Ok(WorkerResponse::Verified {
+                            report,
+                            duration_ms,
+                        }) => {
+                            verify_report.set(Some((report, duration_ms)));
+                            report_telemetry(Operation::VerifySignatures, "success", duration_ms);
+                        }
                         Ok(WorkerResponse::Inspected { .. }) => {}
                         Err(message) => callback_error.set(Some(message)),
                     }
@@ -636,6 +918,81 @@ fn app() -> Html {
                 if let Err(message) = worker::dispatch(request, callback) {
                     busy.set(false);
                     error.set(Some(message));
+                }
+            });
+        })
+    };
+
+    let on_bundle_zip = {
+        let downloads = downloads.clone();
+        let operation = operation.clone();
+        let zip_download = zip_download.clone();
+        let zipping = zipping.clone();
+        let error = error.clone();
+        Callback::from(move |_| {
+            if *zipping {
+                return;
+            }
+            let raw_files = downloads
+                .iter()
+                .filter_map(|item| item.raw_file.clone())
+                .collect::<Vec<_>>();
+            if raw_files.len() < 2 {
+                return;
+            }
+            let archive_name = format!("{}-archive.zip", operation.as_label());
+            zipping.set(true);
+            error.set(None);
+            let zip_download = zip_download.clone();
+            let zipping = zipping.clone();
+            let error = error.clone();
+            spawn_local(async move {
+                let req = match worker::read_zip_request(archive_name, raw_files).await {
+                    Ok(req) => req,
+                    Err(msg) => {
+                        zipping.set(false);
+                        error.set(Some(msg));
+                        return;
+                    }
+                };
+                let cb_zipping = zipping.clone();
+                let cb_error = error.clone();
+                let cb = Callback::from(move |response: Result<WorkerResponse, String>| {
+                    cb_zipping.set(false);
+                    match response {
+                        Ok(WorkerResponse::Success {
+                            files, duration_ms, ..
+                        }) => {
+                            if let Some(first) = files.into_iter().next() {
+                                match first.into_download() {
+                                    Ok(dl) => {
+                                        revoke_opt_download(&zip_download);
+                                        zip_download.set(Some(dl));
+                                        report_telemetry(
+                                            Operation::BundleZip,
+                                            "success",
+                                            duration_ms,
+                                        );
+                                    }
+                                    Err(msg) => cb_error.set(Some(msg)),
+                                }
+                            }
+                        }
+                        Ok(WorkerResponse::Error {
+                            message,
+                            duration_ms,
+                            ..
+                        }) => {
+                            cb_error.set(Some(message));
+                            report_telemetry(Operation::BundleZip, "error", duration_ms);
+                        }
+                        Ok(_) => {}
+                        Err(msg) => cb_error.set(Some(msg)),
+                    }
+                });
+                if let Err(msg) = worker::dispatch(req, cb) {
+                    zipping.set(false);
+                    error.set(Some(msg));
                 }
             });
         })
@@ -650,7 +1007,12 @@ fn app() -> Html {
     let is_watermark = *operation == Operation::Watermark;
     let is_extract_text = *operation == Operation::ExtractText;
     let is_extract_images = *operation == Operation::ExtractImages;
+    let is_render_pages = *operation == Operation::RenderPages;
     let is_redact = *operation == Operation::Redact;
+    let is_encrypt = *operation == Operation::Encrypt;
+    let is_decrypt = *operation == Operation::Decrypt;
+    let is_sign = *operation == Operation::Sign;
+    let is_verify = *operation == Operation::VerifySignatures;
     let is_flatten = *operation == Operation::Flatten;
     let is_compress = *operation == Operation::Compress;
     let is_delete_pages = *operation == Operation::DeletePages;
@@ -665,7 +1027,8 @@ fn app() -> Html {
         || is_watermark
         || is_extract_text
         || is_extract_images
-        || is_page_numbers;
+        || is_page_numbers
+        || is_render_pages;
     let total_selected_bytes = total_file_bytes(&files);
     let file_summary = if files.is_empty() {
         "Niciun fișier selectat".to_owned()
@@ -703,6 +1066,11 @@ fn app() -> Html {
     let active_redact_media = doc_info
         .as_ref()
         .and_then(|info| info.pages.iter().find(|p| p.number == active_redact_page))
+        .map_or(preview_media_box, |page| page.media_box);
+    let active_sign_page = (*sign_stamp_page).clamp(1, redact_page_count);
+    let active_sign_media = doc_info
+        .as_ref()
+        .and_then(|info| info.pages.iter().find(|p| p.number == active_sign_page))
         .map_or(preview_media_box, |page| page.media_box);
 
     html! {
@@ -881,6 +1249,9 @@ fn app() -> Html {
                 } else if let Some(info) = &*doc_info {
                     <div class="inspector-bar" role="status">
                         <span>{format!("PDF {} · {} pagini", info.pdf_version, info.page_count)}</span>
+                        if info.encrypted {
+                            <span>{"CRIPTAT"}</span>
+                        }
                         if let Some(page) = info.pages.first() {
                             <span>{format!("Pag. 1: {:.0}×{:.0} pt", page.width, page.height)}</span>
                         }
@@ -891,6 +1262,21 @@ fn app() -> Html {
                             <span class="inspector-title">{format!("Titlu: {title}")}</span>
                         }
                     </div>
+                    if info.encrypted && !is_decrypt && let Some(locked_file) = files.first().cloned() {
+                        <div class="encrypted-banner" role="status">
+                            <span>{"Acest PDF este protejat cu parolă / restricții. Deblochează-l local înainte de editare."}</span>
+                            <button
+                                type="button"
+                                class="inline-action"
+                                onclick={{
+                                    let chain_pdf_to = chain_pdf_to.clone();
+                                    Callback::from(move |_| chain_pdf_to.emit((Operation::Decrypt, locked_file.clone())))
+                                }}
+                            >
+                                {"Deblochează acum →"}
+                            </button>
+                        </div>
+                    }
                 }
 
                 if uses_page_ranges {
@@ -898,6 +1284,7 @@ fn app() -> Html {
                         <PageSelectorGrid
                             pages={info.pages.clone()}
                             selected={parsed_selected_pages}
+                            thumbnails={(*page_thumbnails).clone()}
                             disabled={*busy}
                             on_change={{
                                 let range_text = range_text.clone();
@@ -920,6 +1307,8 @@ fn app() -> Html {
                                 "Pagini pentru extragerea textului"
                             } else if is_extract_images {
                                 "Pagini pentru extragerea imaginilor"
+                            } else if is_render_pages {
+                                "Pagini de randat ca PNG"
                             } else if is_delete_pages {
                                 "Pagini de șters"
                             } else if is_page_numbers {
@@ -968,6 +1357,7 @@ fn app() -> Html {
                         <ReorderGrid
                             pages={info.pages.clone()}
                             order={parsed_order_vec}
+                            thumbnails={(*page_thumbnails).clone()}
                             disabled={*busy}
                             on_change={{
                                 let order_text = order_text.clone();
@@ -1091,6 +1481,7 @@ fn app() -> Html {
                         <CropPreview
                             media_box={preview_media_box}
                             crop_box={parse_rectangle(&crop_text).ok()}
+                            preview_image={(*active_preview_url).clone()}
                             disabled={*busy}
                             on_change={{
                                 let crop_text = crop_text.clone();
@@ -1193,6 +1584,7 @@ fn app() -> Html {
                         <WatermarkPreview
                             media_box={preview_media_box}
                             options={parse_watermark(&watermark_text, &watermark_geometry).ok()}
+                            preview_image={(*active_preview_url).clone()}
                             disabled={*busy}
                             on_move={{
                                 let watermark_geometry = watermark_geometry.clone();
@@ -1556,6 +1948,7 @@ fn app() -> Html {
                             page_number={active_redact_page}
                             media_box={active_redact_media}
                             regions={(*redaction_regions).clone()}
+                            preview_image={(*active_preview_url).clone()}
                             disabled={*busy}
                             on_add_region={{
                                 let redaction_regions = redaction_regions.clone();
@@ -1599,6 +1992,120 @@ fn app() -> Html {
                     </div>
                 }
 
+                if is_render_pages {
+                    <RenderPagesPanel
+                        dpi={(*render_dpi).clone()}
+                        transparent={*render_transparent}
+                        disabled={*busy}
+                        on_dpi={{
+                            let render_dpi = render_dpi.clone();
+                            Callback::from(move |val| render_dpi.set(val))
+                        }}
+                        on_transparent={{
+                            let render_transparent = render_transparent.clone();
+                            Callback::from(move |val| render_transparent.set(val))
+                        }}
+                    />
+                }
+
+                if is_encrypt {
+                    <EncryptPanel
+                        user_password={(*enc_user_pass).clone()}
+                        owner_password={(*enc_owner_pass).clone()}
+                        permissions={*enc_permissions}
+                        disabled={*busy}
+                        on_user_password={{
+                            let enc_user_pass = enc_user_pass.clone();
+                            Callback::from(move |val| enc_user_pass.set(val))
+                        }}
+                        on_owner_password={{
+                            let enc_owner_pass = enc_owner_pass.clone();
+                            Callback::from(move |val| enc_owner_pass.set(val))
+                        }}
+                        on_permissions={{
+                            let enc_permissions = enc_permissions.clone();
+                            Callback::from(move |val| enc_permissions.set(val))
+                        }}
+                    />
+                }
+
+                if is_decrypt {
+                    <DecryptPanel
+                        password={(*dec_password).clone()}
+                        disabled={*busy}
+                        on_password={{
+                            let dec_password = dec_password.clone();
+                            Callback::from(move |val| dec_password.set(val))
+                        }}
+                    />
+                }
+
+                if is_sign {
+                    <SignPanel
+                        signer_name={(*sign_name).clone()}
+                        organization={(*sign_org).clone()}
+                        reason={(*sign_reason).clone()}
+                        location={(*sign_location).clone()}
+                        private_key_pem={(*sign_key_pem).clone()}
+                        certificate_pem={(*sign_cert_pem).clone()}
+                        visible_stamp={*sign_visible}
+                        stamp_page={active_sign_page}
+                        page_count={redact_page_count}
+                        stamp_box_text={(*sign_stamp_box).clone()}
+                        parsed_stamp_rect={parse_rectangle(&sign_stamp_box).ok()}
+                        media_box={active_sign_media}
+                        preview_image={(*active_preview_url).clone()}
+                        disabled={*busy}
+                        on_signer_name={{
+                            let sign_name = sign_name.clone();
+                            Callback::from(move |val| sign_name.set(val))
+                        }}
+                        on_organization={{
+                            let sign_org = sign_org.clone();
+                            Callback::from(move |val| sign_org.set(val))
+                        }}
+                        on_reason={{
+                            let sign_reason = sign_reason.clone();
+                            Callback::from(move |val| sign_reason.set(val))
+                        }}
+                        on_location={{
+                            let sign_location = sign_location.clone();
+                            Callback::from(move |val| sign_location.set(val))
+                        }}
+                        on_private_key_pem={{
+                            let sign_key_pem = sign_key_pem.clone();
+                            Callback::from(move |val| sign_key_pem.set(val))
+                        }}
+                        on_certificate_pem={{
+                            let sign_cert_pem = sign_cert_pem.clone();
+                            Callback::from(move |val| sign_cert_pem.set(val))
+                        }}
+                        on_visible_stamp={{
+                            let sign_visible = sign_visible.clone();
+                            Callback::from(move |val| sign_visible.set(val))
+                        }}
+                        on_stamp_page={{
+                            let sign_stamp_page = sign_stamp_page.clone();
+                            Callback::from(move |val| sign_stamp_page.set(val))
+                        }}
+                        on_stamp_box_text={{
+                            let sign_stamp_box = sign_stamp_box.clone();
+                            Callback::from(move |val| sign_stamp_box.set(val))
+                        }}
+                    />
+                }
+
+                if is_verify {
+                    <VerifyInputPanel
+                        trusted_roots_pem={(*verify_roots_pem).clone()}
+                        disabled={*busy}
+                        on_trusted_roots={{
+                            let verify_roots_pem = verify_roots_pem.clone();
+                            Callback::from(move |val| verify_roots_pem.set(val))
+                        }}
+                    />
+                }
+
                 if is_flatten {
                     <div class="notice">
                         {"Câmpurile de formular AcroForm (inclusiv appearance matrices complexe) sunt transformate în conținut permanent. Linkurile și comentariile rămân adnotări."}
@@ -1618,6 +2125,10 @@ fn app() -> Html {
                     <div class="notice error" role="alert">{message}</div>
                 }
 
+                if let Some((report, duration_ms)) = &*verify_report {
+                    <VerifyReportPanel report={report.clone()} duration_ms={*duration_ms} />
+                }
+
                 if !downloads.is_empty() {
                     <div class="results" aria-live="polite">
                         <div class="results-header">
@@ -1634,6 +2145,20 @@ fn app() -> Html {
                                 </div>
                             }
                         </div>
+                        if downloads.len() >= 2 {
+                            <div class="zip-bar">
+                                <span>{format!("{} fișiere generate — împachetează-le local într-o singură arhivă ZIP", downloads.len())}</span>
+                                if let Some(archive) = &*zip_download {
+                                    <a class="inline-action" href={archive.url.clone()} download={archive.name.clone()}>
+                                        {format!("Descarcă {} ({}) ↓", archive.name, format_bytes(archive.size_bytes))}
+                                    </a>
+                                } else {
+                                    <button type="button" class="inline-action" disabled={*zipping} onclick={on_bundle_zip}>
+                                        {if *zipping { "Arhivez ZIP…" } else { "Creează arhivă .zip" }}
+                                    </button>
+                                }
+                            </div>
+                        }
                         <div class="download-list">
                             {downloads.iter().map(|file| html! {
                                 <div>
@@ -1683,25 +2208,25 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Zero upload de documente"}</h3>
-                        <p>{"Conținutul PDF și imaginile nu părăsesc browserul. 15 operații reale: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extrage imagini, Redact și Flatten."}</p>
+                        <p>{"Conținutul PDF, imaginile, parolele și cheile de semnare nu părăsesc browserul. 20 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
                     </article>
                     <article class="feature-card">
-                        <h3>{"Organizator vizual & pipeline local"}</h3>
-                        <p>{"Inspectorul citește instant paginile și metadatele, oferind desenare directă pe SVG pentru Crop/Redact/Watermark și continuarea rezultatului în altă unealtă fără re-upload."}</p>
+                        <h3>{"Randare locală & pipeline în memorie"}</h3>
+                        <p>{"Paginile sunt randate real în Rust (hayro) ca thumbnail-uri și fundal pentru desenare interactivă Crop/Redact/Watermark/Sign, cu export ZIP și continuare între unelte fără re-upload."}</p>
                     </article>
                 </div>
                 <div class="faq-list">
                     <details class="faq-item">
                         <summary>{"Fișierele mele PDF sunt încărcate pe un server?"}</summary>
-                        <p>{"Nu. Toate transformările PDF și conversiile din imagini se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly. Serverul nu primește bytes sau text din documente."}</p>
+                        <p>{"Nu. Toate transformările PDF, randarea paginilor, criptarea AES-256 și semnarea PKCS#7 se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Ce operații PDF sunt suportate momentan?"}</summary>
-                        <p>{"Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8, Extrage imagini JPG/PNG, Redact permanent și Flatten AcroForm."}</p>
+                        <p>{"20 de operații: Merge, Split, Compress, Delete Pages, Imagini JPG/PNG → PDF, PDF → Imagini PNG, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode, Extract Text UTF-8, Extrage imagini, Redact permanent, Protejează AES-256, Deblochează, Semnează PKCS#7, Verifică semnături X.509 și Flatten AcroForm — plus arhivare ZIP."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Funcționează și cu PDF-uri protejate prin parolă?"}</summary>
-                        <p>{"Documentele criptate sunt detectate automat și trebuie decriptate înainte de procesare pentru a evita modificări parțiale sau coruperea structurii."}</p>
+                        <p>{"Da. Documentele criptate sunt detectate automat de inspector și pot fi deblocate local în instrumentul Deblochează PDF (RC4, AES-128, AES-256), iar apoi procesate sau criptate din nou cu AES-256."}</p>
                     </details>
                 </div>
             </section>
@@ -1723,18 +2248,19 @@ impl worker::WorkerFile {
             .map_err(|error| format!("Nu am putut crea rezultatul: {error:?}"))?;
         let url = Url::create_object_url_with_blob(&blob)
             .map_err(|error| format!("Nu am putut crea linkul: {error:?}"))?;
-        let chain_pdf = if self.mime_type == "application/pdf" {
-            let file_options = FilePropertyBag::new();
-            file_options.set_type(&self.mime_type);
-            File::new_with_u8_array_sequence_and_options(&parts, &self.name, &file_options).ok()
-        } else {
-            None
-        };
+        let file_options = FilePropertyBag::new();
+        file_options.set_type(&self.mime_type);
+        let raw_file =
+            File::new_with_u8_array_sequence_and_options(&parts, &self.name, &file_options).ok();
+        let chain_pdf = (self.mime_type == "application/pdf")
+            .then(|| raw_file.clone())
+            .flatten();
         Ok(DownloadFile {
             name: self.name,
             url,
             size_bytes: u64::from(self.size_bytes),
             chain_pdf,
+            raw_file,
         })
     }
 }
@@ -2019,6 +2545,39 @@ fn revoke_downloads(downloads: &UseStateHandle<Vec<DownloadFile>>) {
     for file in downloads.iter() {
         let _ = Url::revoke_object_url(&file.url);
     }
+}
+
+fn revoke_map_urls(urls: &UseStateHandle<BTreeMap<u32, String>>) {
+    for url in urls.values() {
+        let _ = Url::revoke_object_url(url);
+    }
+}
+
+fn revoke_opt_url(url: &UseStateHandle<Option<String>>) {
+    if let Some(existing) = url.as_ref() {
+        let _ = Url::revoke_object_url(existing);
+    }
+}
+
+fn revoke_opt_download(download: &UseStateHandle<Option<DownloadFile>>) {
+    if let Some(existing) = download.as_ref() {
+        let _ = Url::revoke_object_url(&existing.url);
+    }
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn bytes_to_blob_url(bytes: &js_sys::Uint8Array, mime_type: &str) -> Result<String, String> {
+    let parts = js_sys::Array::of1(bytes.as_ref());
+    let options = BlobPropertyBag::new();
+    options.set_type(mime_type);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+        .map_err(|error| format!("Nu am putut crea blob-ul de previzualizare: {error:?}"))?;
+    Url::create_object_url_with_blob(&blob)
+        .map_err(|error| format!("Nu am putut crea URL-ul de previzualizare: {error:?}"))
 }
 
 #[derive(Serialize)]

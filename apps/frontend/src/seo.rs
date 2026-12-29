@@ -13,7 +13,7 @@ pub struct ToolSeo {
     pub action_label: &'static str,
 }
 
-pub const TOOLS: [ToolSeo; 15] = [
+pub const TOOLS: [ToolSeo; 20] = [
     ToolSeo {
         operation: Operation::Merge,
         path: "/merge",
@@ -132,6 +132,15 @@ pub const TOOLS: [ToolSeo; 15] = [
         action_label: "Extrage imaginile",
     },
     ToolSeo {
+        operation: Operation::RenderPages,
+        path: "/pdf-to-images",
+        nav_label: "PDF → PNG",
+        option_label: "PDF → Imagini PNG — randare locală",
+        title: "Convertește pagini PDF în imagini PNG local · PDF Editor Rust/WASM",
+        description: "Randează pagini PDF în imagini PNG de până la 300 DPI direct în browser cu motorul Rust pur hayro și export rapid ZIP, fără upload.",
+        action_label: "Randează paginile PNG",
+    },
+    ToolSeo {
         operation: Operation::Redact,
         path: "/redact",
         nav_label: "Redact",
@@ -139,6 +148,42 @@ pub const TOOLS: [ToolSeo; 15] = [
         title: "Redactează permanent zone din PDF local · PDF Editor Rust/WASM",
         description: "Elimină real textul, imaginile și adnotările din zonele selectate ale PDF-ului direct în browser prin WebAssembly, fără upload.",
         action_label: "Redactează permanent",
+    },
+    ToolSeo {
+        operation: Operation::Encrypt,
+        path: "/encrypt",
+        nav_label: "Protejează",
+        option_label: "Protejează PDF — criptare AES-256",
+        title: "Protejează PDF cu parolă AES-256 local · PDF Editor Rust/WASM",
+        description: "Criptează documente PDF cu parolă și permisiuni granulare AES-256 (ISO 32000-2 V5/R6) local în browser, fără ca parola să părăsească dispozitivul.",
+        action_label: "Criptează PDF (AES-256)",
+    },
+    ToolSeo {
+        operation: Operation::Decrypt,
+        path: "/decrypt",
+        nav_label: "Deblochează",
+        option_label: "Deblochează PDF — elimină parola",
+        title: "Deblochează PDF protejat cu parolă local · PDF Editor Rust/WASM",
+        description: "Elimină protecția cu parolă din documente PDF criptate RC4, AES-128 sau AES-256 local în browser prin WebAssembly, fără upload.",
+        action_label: "Deblochează PDF-ul",
+    },
+    ToolSeo {
+        operation: Operation::Sign,
+        path: "/sign",
+        nav_label: "Semnează",
+        option_label: "Semnează PDF — PKCS#7 (ECDSA / RSA)",
+        title: "Semnează digital PDF cu PKCS#7 local · PDF Editor Rust/WASM",
+        description: "Aplică semnătură digitală PKCS#7 detached (ECDSA P-256 sau RSA) cu update incremental și ștampilă vizuală Unicode direct în browser.",
+        action_label: "Semnează documentul",
+    },
+    ToolSeo {
+        operation: Operation::VerifySignatures,
+        path: "/verify",
+        nav_label: "Verifică",
+        option_label: "Verifică semnături — integritate & X.509",
+        title: "Verifică semnături digitale și lanț X.509 PDF · PDF Editor Rust/WASM",
+        description: "Verifică local integritatea criptografică /ByteRange, semnătura PKCS#7 (ECDSA/RSA) și lanțul de certificate X.509 dintr-un PDF, fără upload.",
+        action_label: "Verifică semnăturile",
     },
     ToolSeo {
         operation: Operation::Flatten,
@@ -153,7 +198,7 @@ pub const TOOLS: [ToolSeo; 15] = [
 
 pub const HOME_TITLE: &str =
     "PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser";
-pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 15 instrumente locale în browser — Merge, Split, Compress, Delete, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extract Images, Redact și Flatten, fără upload.";
+pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 20 de instrumente locale — Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark, Redact, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten.";
 
 pub fn seo_for(operation: Operation) -> ToolSeo {
     TOOLS
@@ -270,7 +315,7 @@ mod tests {
             assert!(tool.description.chars().count() >= 70);
             assert!(tool.description.chars().count() <= 170);
         }
-        assert_eq!(unique_paths.len(), 15);
+        assert_eq!(unique_paths.len(), 20);
         assert_eq!(operation_from_path("/"), Operation::Merge);
         assert_eq!(operation_from_path("/unknown-route"), Operation::Merge);
     }
