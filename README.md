@@ -2,11 +2,13 @@
 
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
-numai telemetrie operațională. Verticalele livrate implementează 15 instrumente
-PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers,
-Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extract
-Images, Redact real, Flatten) plus Inspect live, de la interfață până la
-motorul PDF și observabilitate.
+numai telemetrie operațională. Verticalele livrate implementează 20 de
+instrumente PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, PDF →
+Imagini PNG, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode,
+Extract Text, Extract Images, Redact real, Protejează AES-256, Deblochează,
+Semnare PKCS#7, Verificare semnături X.509, Flatten) plus Inspect live,
+randare vizuală `hayro` și arhivare ZIP, de la interfață până la motorul PDF și
+observabilitate.
 
 > Aceasta este fundația noii arhitecturi, nu încă paritatea funcțională 1:1 cu
 > aplicația originală. Starea exactă și următoarele milestone-uri sunt în
@@ -14,19 +16,24 @@ motorul PDF și observabilitate.
 
 ## Ce este funcțional
 
-- UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, organizator vizual
-  de pagini (selecție/reordonare SVG compatibil CSP `style-src 'self'`),
-  previzualizări interactive drag-to-draw pentru CropBox, Watermark și Redact,
-  înlănțuire directă în memorie a rezultatului (output chaining cu un click),
-  inspector live, rute dedicate pentru toate cele 15 instrumente și descărcare
-  locală;
+- UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, thumbnail-uri și
+  previzualizări reale de pagină randate cu `hayro` (compatibile CSP
+  `style-src 'self'`), overlay-uri interactive drag-to-draw pentru CropBox,
+  Watermark, Redact și ștampilă de semnătură, înlănțuire directă în memorie a
+  rezultatului (output chaining cu un click), arhivare `.zip` 1-click,
+  inspector live cu detectare automată a PDF-urilor criptate și rute dedicate
+  pentru toate cele 20 de instrumente;
 - Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages,
   Imagini JPEG/PNG → PDF (fără recodare JPEG și cu `/SMask` pentru PNG RGBA),
-  Page Numbers Unicode, Metadata Editor UTF-16BE, Rotate, Reorder, Crop,
-  Watermark Unicode cu font TrueType subset embedded, Extract Text, Extract
-  Images (JPEG lossless + PNG cu `/SMask`), Redact real cu eliminarea
-  operatorilor de text/imagini/adnotări, Flatten (inclusiv appearance matrices
-  complexe) și Inspect implementate în Rust;
+  PDF → Imagini PNG (randare CPU în Rust pur `hayro` până la 300 DPI), Page
+  Numbers Unicode, Metadata Editor UTF-16BE, Rotate, Reorder, Crop, Watermark
+  Unicode cu font TrueType subset embedded, Extract Text, Extract Images (JPEG
+  lossless + PNG cu `/SMask`), Redact real cu eliminarea operatorilor de
+  text/imagini/adnotări, criptare AES-256 (ISO 32000-2 V5/R6), decriptare
+  RC4/AES-128/AES-256, semnare PKCS#7 detached (ECDSA P-256 și RSA, update
+  incremental + ștampilă vizuală Unicode), verificare semnături + lanț X.509,
+  arhivare PKZIP, Flatten (inclusiv appearance matrices complexe) și Inspect
+  implementate în Rust;
 - Web Worker WASM persistent și pre-încălzit, cu transfer zero-copy de
   `ArrayBuffer` între UI și worker, fără copierea documentelor în memoria WASM a
   interfeței și fără upload de conținut PDF;
@@ -223,6 +230,18 @@ Redact elimină real operatorii de text (inclusiv segmentele individuale `TJ`),
 imaginile și adnotările care intersectează dreptunghiurile specificate, aplică
 recursiv redactarea pe Form XObjects, desenează bare negre opace și elimină
 obiectele rămase nefolosite.
+Render Pages (`pdf-to-images`) randează paginile în Rust pur prin `hayro` (fără
+C++/PDFium), cu limite anti-OOM de 64 de pagini și 64 MP per cerere, atât
+pentru export PNG (72–300 DPI), cât și pentru previzualizările din UI.
+Encrypt aplică criptare AES-256 (ISO 32000-2 V5/R6) cu cheie CSPRNG și
+permisiuni granulare; Decrypt elimină protecția RC4, AES-128 sau AES-256.
+Sign adaugă un update incremental ISO 32000-1 (`/ByteRange` + `adbe.pkcs7.detached`
+ECDSA P-256 sau RSA-SHA256, cheie proprie PEM sau certificat auto-semnat
+generat local + ștampilă vizuală Unicode opțională); Verify Signatures verifică
+integritatea criptografică, acoperirea documentului și lanțul X.509 față de
+certificatele CA rădăcină furnizate opțional.
+Bundle ZIP împachetează local până la 512 fișiere rezultate într-o arhivă
+PKZIP standard.
 Flatten materializează appearance stream-urile câmpurilor `Widget`, elimină
 `AcroForm` și păstrează adnotările non-formular; un widget fără aparență este
 refuzat pentru a evita pierderea vizuală tăcută.
@@ -327,7 +346,12 @@ imaginilor rămâne intenționat rezultatul final al pipeline-ului.
   extras din documente.
 - Limita de 256 MiB reduce abuzul, dar memoria efectivă necesară poate depăși
   dimensiunea fișierului în timpul parsării. Limitele browserului rămân valabile.
-- PDF-urile criptate trebuie decriptate înainte de procesare.
+- PDF-urile criptate sunt detectate automat de inspector și pot fi deblocate
+  local în instrumentul **Deblochează PDF** înainte de alte transformări.
+- Verificarea semnăturilor validează integritatea criptografică și lanțul X.509
+  față de certificatele CA rădăcină furnizate explicit; certificatele
+  auto-semnate sunt marcate explicit ca atare (fără pretenție de validare
+  eIDAS QTSP sau TSA extern).
 - TLS este obligatoriu înainte de expunerea publică; autentificarea prin
   parolă/sesiune/JWT, passkeys, backup codes și rate limiting-ul distribuit sunt
   livrate în backend și UI. Verificarea emailului și recuperarea parolei sunt

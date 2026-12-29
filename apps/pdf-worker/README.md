@@ -83,3 +83,31 @@ Redact requests use `operation: "redact"`, one `document`, and non-empty
 operators (with per-segment `TJ` removal), Image XObjects, nested Form XObjects,
 and annotations are stripped from the PDF before painting opaque black bars and
 pruning orphaned objects.
+
+Render Pages requests use `operation: "render_pages"`, one `document`, optional
+`ranges`, and `options: { dpi, max_dimension_px, transparent_background }`.
+Rasterizes pages in pure Rust via `hayro` (bounded to 64 pages / 64 MP per
+call) and returns PNG `WorkerFile`s with `page_number`, `width`, and `height`.
+
+Encrypt requests use `operation: "encrypt"`, one `document`, and
+`options: { user_password, owner_password, permissions }` to apply ISO 32000-2
+AES-256 (V=5, R=6) encryption using a CSPRNG file encryption key.
+
+Decrypt requests use `operation: "decrypt"`, one `document`, and `password` to
+remove RC4, AES-128, or AES-256 encryption and return an unlocked PDF.
+
+Sign requests use `operation: "sign"`, one `document`, and `options`
+(`signer_name`, optional `organization`, `reason`, `location`, `contact_info`,
+optional PEM `private_key_pem` + `certificate_pem`, optional `visible_stamp`).
+Appends an ISO 32000-1 incremental update with `/ByteRange` and RFC 5652
+detached CMS `SignedData` (`adbe.pkcs7.detached`, ECDSA P-256 or RSA-SHA256).
+
+Verify Signatures requests use `operation: "verify_signatures"`, one `document`,
+and optional `trusted_roots_pem`. Returns `status: "verified"` with a
+`SignatureVerificationReport` covering `/ByteRange` integrity, whole-document
+coverage, cryptographic verification, and X.509 certificate chain validation.
+
+Bundle ZIP requests use `operation: "bundle_zip"`, optional `archive_name`, and
+`files: [{ name, bytes }]`. Packages up to 512 files into a standard PKZIP
+archive (`application/zip`) using STORE for pre-compressed media and DEFLATE
+when beneficial.

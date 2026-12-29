@@ -22,7 +22,7 @@ Operațiile vor fi adăugate individual în `pdf-engine`, fără dependențe de 
 2. OCR pentru documente bazate pe imagini;
 3. suport pentru appearance matrices complexe la flatten — livrat (ISO 32000-1 §12.5.5);
 4. redact cu eliminarea reală a conținutului, nu doar suprapunere vizuală — livrat (elimină operatorii de text, XObject-urile Image/Form și adnotările care intersectează zonele selectate, desenează bare opace și curăță obiectele orfane; ștergerea parțială la nivel de pixel într-o imagine raster necesită un engine de rasterizare);
-5. semnare criptografică și validarea lanțului de certificate;
+5. semnare criptografică și validarea lanțului de certificate — livrat (PKCS#7 detached `adbe.pkcs7.detached` cu ECDSA P-256 și RSA-SHA256, update incremental cu `/ByteRange`, ștampilă vizuală Unicode opțională și verificare criptografică + validare lanț X.509 față de CA rădăcină furnizată; timestamping TSA RFC 3161 și revocare OCSP/CRL necesită integrare externă opțională);
 6. conversie PDF/A cu validare de conformitate.
 
 Fiecare operație necesită corpus de documente, teste pentru obiecte indirecte,
