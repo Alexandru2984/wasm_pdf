@@ -18,7 +18,7 @@ trebuie să aibă teste, observabilitate și modelul de securitate corespunzăto
 
 Operațiile vor fi adăugate individual în `pdf-engine`, fără dependențe de UI:
 
-1. font embedded cu subset Unicode pentru watermark;
+1. font embedded cu subset Unicode pentru watermark — livrat (DejaVu Sans subset dinamic `Type0`/`CIDFontType2` + `ToUnicode` CMap);
 2. OCR pentru documente bazate pe imagini;
 3. suport pentru appearance matrices complexe la flatten — livrat (ISO 32000-1 §12.5.5);
 4. redact cu eliminarea reală a conținutului, nu doar suprapunere vizuală;

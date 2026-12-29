@@ -2,9 +2,10 @@
 
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
-numai telemetrie operațională. Verticalele livrate implementează Merge, Split,
-Compress, Delete Pages, Rotate, Reorder, Crop, Watermark, Extract Text, Flatten
-și Inspect, de la interfață până la motorul PDF și observabilitate.
+numai telemetrie operațională. Verticalele livrate implementează 13 instrumente
+PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers,
+Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Flatten) plus
+Inspect live, de la interfață până la motorul PDF și observabilitate.
 
 > Aceasta este fundația noii arhitecturi, nu încă paritatea funcțională 1:1 cu
 > aplicația originală. Starea exactă și următoarele milestone-uri sunt în
@@ -12,12 +13,15 @@ Compress, Delete Pages, Rotate, Reorder, Crop, Watermark, Extract Text, Flatten
 
 ## Ce este funcțional
 
-- UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, inspector live,
-  rute dedicate per instrument (`/merge`, `/split`, `/compress`, etc.) și
-  descărcare locală;
+- UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, organizator vizual
+  de pagini (selecție/reordonare SVG compatibil CSP `style-src 'self'`),
+  previzualizare live CropBox și Watermark, inspector live, rute dedicate pentru
+  toate cele 13 instrumente și descărcare locală;
 - Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages,
-  Rotate, Reorder, Crop, Watermark, Extract Text, Flatten (inclusiv appearance
-  matrices complexe) și Inspect implementate în Rust cu `lopdf`;
+  Imagini JPEG/PNG → PDF (fără recodare JPEG și cu `/SMask` pentru PNG RGBA),
+  Page Numbers Unicode, Metadata Editor UTF-16BE, Rotate, Reorder, Crop,
+  Watermark Unicode cu font TrueType subset embedded, Extract Text, Flatten
+  (inclusiv appearance matrices complexe) și Inspect implementate în Rust;
 - Web Worker WASM persistent și pre-încălzit, cu transfer zero-copy de
   `ArrayBuffer` între UI și worker, fără copierea documentelor în memoria WASM a
   interfeței și fără upload de conținut PDF;
@@ -202,8 +206,9 @@ fiecare pagină trebuie inclusă exact o dată.
 Crop folosește coordonate în puncte PDF (`left, bottom, right, top`), validează
 aria și impune încadrarea în `MediaBox` pentru fiecare pagină selectată.
 Watermark inserează textul în content stream, cu poziție, mărime, rotație și
-opacitate. Implementarea curentă folosește Helvetica/WinAnsi și acceptă text
-ASCII imprimabil; fonturile Unicode embedded rămân necesare pentru paritate.
+opacitate; textul ASCII folosește Helvetica/WinAnsi, iar textul Unicode
+(inclusiv diacritice românești, simboluri europene, greacă și chirilică)
+încorporează dinamic un font TrueType subset (`Type0`/`CIDFontType2` + `ToUnicode`).
 Extract Text poate selecta intervale, limitează decompresia la 32 MiB per pagină
 și livrează un fișier UTF-8 `text/plain`; PDF-urile scanate necesită OCR separat.
 Flatten materializează appearance stream-urile câmpurilor `Widget`, elimină

@@ -36,8 +36,9 @@ ranges select all pages; the rectangle must fit every selected page's MediaBox.
 
 Watermark requests use `operation: "watermark"`, one `document`, optional
 `ranges`, and `options` containing `text`, `x`, `y`, `font_size`,
-`rotation_degrees`, and `opacity`. Text is appended to the page content stream;
-the current standard-font implementation accepts printable ASCII.
+`rotation_degrees`, and `opacity`. Pure printable ASCII uses Helvetica Type1;
+non-ASCII Unicode text (including Romanian diacritics) dynamically subsets and
+embeds a TrueType `Type0`/`CIDFontType2` font with a `ToUnicode` CMap.
 
 Extract Text requests use `operation: "extract_text"`, one `document`, and
 optional `ranges`. The result is `extract-text.txt` with
@@ -58,3 +59,16 @@ non-empty inclusive `ranges`. At least one page must remain in the document.
 Inspect requests use `operation: "inspect"` and one `document`. The worker
 returns `status: "inspected"` with `info` containing PDF version, page count,
 effective page dimensions, AcroForm widget count, and trailer metadata.
+
+Images to PDF requests use `operation: "images_to_pdf"`, `images` (1 to 128
+JPEG or 8-bit PNG byte buffers), and optional `options: { page_size, margin_pt }`.
+JPEG bytes embed via `/DCTDecode` without re-encoding; PNG transparency embeds
+as a PDF `/SMask`.
+
+Page Numbers requests use `operation: "page_numbers"`, one `document`, optional
+`ranges`, and `options: { template, position, start_number, font_size, margin_pt, opacity }`.
+Supports `{page}` and `{total}` placeholders and automatic Unicode subsetting.
+
+Update Metadata requests use `operation: "update_metadata"`, one `document`,
+and `update: { title, author, subject, keywords, creator, producer, clear_xmp }`.
+Non-ASCII fields are encoded in UTF-16BE with BOM per ISO 32000-1.

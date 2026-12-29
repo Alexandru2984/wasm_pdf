@@ -123,7 +123,7 @@ assert {"WebApplication", "FAQPage"}.issubset(types), f"unexpected JSON-LD types
 PY
 
 # 4. Verify all clean tool routes return 200 HTML.
-for route in /merge /split /compress /delete-pages /rotate /reorder /crop /watermark /extract-text /flatten; do
+for route in /merge /split /compress /delete-pages /images-to-pdf /page-numbers /metadata /rotate /reorder /crop /watermark /extract-text /flatten; do
   status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$base_url$route")
   [[ $status == "200" ]] || fail "route $route returned HTTP $status"
 done
@@ -169,6 +169,9 @@ expected = {
     "https://pdf.example.com/split",
     "https://pdf.example.com/compress",
     "https://pdf.example.com/delete-pages",
+    "https://pdf.example.com/images-to-pdf",
+    "https://pdf.example.com/page-numbers",
+    "https://pdf.example.com/metadata",
     "https://pdf.example.com/rotate",
     "https://pdf.example.com/reorder",
     "https://pdf.example.com/crop",

@@ -6,7 +6,7 @@
     <title>PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser</title>
     <meta
       name="description"
-      content="Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, rotește, reordonează, decupează, aplică watermark, extrage text și fixează formulare local în browser, fără upload."
+      content="Editor PDF performant în Rust și WebAssembly: unește, separă, comprimă, șterge, convertește imagini JPG/PNG în PDF, numerotează, editează metadate, rotește, reordonează, decupează, aplică watermark Unicode, extrage text și fixează formulare local, fără upload."
     />
     <meta
       name="robots"
@@ -24,7 +24,7 @@
     />
     <meta
       property="og:description"
-      content="Transformă documente PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete Pages, Rotate, Reorder, Crop, Watermark, Extract Text și Flatten. Zero upload."
+      content="13 operații PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text și Flatten. Zero upload."
     />
     <meta property="og:image" content="/og-image.png" />
     <meta property="og:image:type" content="image/png" />
@@ -42,7 +42,7 @@
     />
     <meta
       name="twitter:description"
-      content="Procesare PDF 100% locală în browser cu Rust și WebAssembly: Merge, Split, Compress, Delete Pages, Rotate, Reorder, Crop, Watermark, Extract Text și Flatten."
+      content="13 operații PDF locale în browser cu Rust și WebAssembly: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text și Flatten."
     />
     <meta name="twitter:image" content="/og-image.png" />
     <meta
@@ -83,10 +83,13 @@
               "Split PDF pe intervale de pagini",
               "Compress PDF și curățare opțională de metadate",
               "Delete Pages (eliminare pagini selectate)",
+              "Imagini JPEG și PNG → PDF (cu suport transparență SMask)",
+              "Page Numbers Unicode cu șabloane personalizate",
+              "Metadata Editor UTF-16BE (Titlu, Autor, Subiect, Cuvinte cheie, XMP)",
               "Rotate PDF la 90, 180 și 270 de grade",
-              "Reorder PDF (permutare completă a paginilor)",
-              "Crop PDF cu CropBox în puncte PDF",
-              "Watermark text ASCII cu rotație și opacitate",
+              "Reorder PDF vizual (permutare completă a paginilor)",
+              "Crop PDF cu previzualizare CropBox în puncte PDF",
+              "Watermark Unicode (inclusiv diacritice românești) cu font TrueType subset embedded",
               "Extract Text în format UTF-8",
               "Flatten pentru formulare AcroForm"
             ]
@@ -107,7 +110,7 @@
                 "name": "Ce operații PDF sunt suportate momentan?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Rotate, Reorder, Crop, Watermark text ASCII, Extract Text UTF-8 și Flatten pentru formulare AcroForm."
+                  "text": "Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8 și Flatten pentru formulare AcroForm."
                 }
               },
               {
@@ -210,6 +213,9 @@
         <a class="tool-tab" href="/split">Split</a>
         <a class="tool-tab" href="/compress">Compress</a>
         <a class="tool-tab" href="/delete-pages">Șterge pagini</a>
+        <a class="tool-tab" href="/images-to-pdf">Imagini → PDF</a>
+        <a class="tool-tab" href="/page-numbers">Numerotare</a>
+        <a class="tool-tab" href="/metadata">Metadate</a>
         <a class="tool-tab" href="/rotate">Rotate</a>
         <a class="tool-tab" href="/reorder">Reorder</a>
         <a class="tool-tab" href="/crop">Crop</a>
