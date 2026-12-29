@@ -26,6 +26,9 @@ pub enum Error {
     #[error("at least one page range is required")]
     NoPageRanges,
 
+    #[error("cannot delete every page from the document")]
+    CannotDeleteAllPages,
+
     #[error("page range {start}-{end} is outside the document's 1-{page_count} page bounds")]
     InvalidPageRange {
         start: u32,
@@ -69,6 +72,7 @@ impl Error {
             Self::EncryptedPdf { .. } => "encrypted_pdf",
             Self::EmptyPdf { .. } => "empty_pdf",
             Self::NoPageRanges => "no_page_ranges",
+            Self::CannotDeleteAllPages => "cannot_delete_all_pages",
             Self::InvalidPageRange { .. } => "invalid_page_range",
             Self::InvalidRotation { .. } => "invalid_rotation",
             Self::InvalidPage { .. } => "invalid_page",

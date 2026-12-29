@@ -90,6 +90,7 @@ fn flatten_page(
                 reason: format!("page {page_number} has an invalid appearance: {error}"),
             })?;
         let bounding_box = read_rectangle(
+            document,
             appearance
                 .dict
                 .get(b"BBox")
@@ -98,12 +99,17 @@ fn flatten_page(
                 })?,
             "appearance BBox",
         )?;
+        let appearance_matrix = match appearance.dict.get(b"Matrix") {
+            Ok(value) => read_matrix(document, value)?,
+            Err(_) => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        };
+        let transformed_box = transform_bounding_box(bounding_box, appearance_matrix, page_number)?;
         append_widget_operations(
             &mut operations,
             &mut xobjects,
             rectangle,
             appearance_id,
-            bounding_box,
+            transformed_box,
             page_number,
             index,
         )?;
@@ -211,6 +217,7 @@ fn collect_widgets(
             continue;
         }
         let rectangle = read_rectangle(
+            document,
             dictionary
                 .get(b"Rect")
                 .map_err(|error| Error::FlattenFailed {
@@ -286,27 +293,108 @@ fn appearance_from_object(
     }
 }
 
-fn read_rectangle(value: &Object, label: &str) -> Result<[f32; 4]> {
-    let values = value.as_array().map_err(|error| Error::FlattenFailed {
-        reason: format!("{label} is not an array: {error}"),
-    })?;
-    let [left, bottom, right, top] = values.as_slice() else {
+fn read_rectangle(document: &Document, value: &Object, label: &str) -> Result<[f32; 4]> {
+    let values = document
+        .dereference(value)
+        .and_then(|(_, object)| object.as_array())
+        .map_err(|error| Error::FlattenFailed {
+            reason: format!("{label} is not an array: {error}"),
+        })?;
+    let [x1, y1, x2, y2] = values.as_slice() else {
         return Err(Error::FlattenFailed {
             reason: format!("{label} must contain four numbers"),
         });
     };
-    let read = |value: &Object| {
-        value.as_float().map_err(|error| Error::FlattenFailed {
-            reason: format!("{label} contains a non-number: {error}"),
-        })
+    let read = |item: &Object| {
+        document
+            .dereference(item)
+            .and_then(|(_, object)| object.as_float())
+            .map_err(|error| Error::FlattenFailed {
+                reason: format!("{label} contains a non-number: {error}"),
+            })
     };
-    let rectangle = [read(left)?, read(bottom)?, read(right)?, read(top)?];
-    if rectangle.iter().any(|coordinate| !coordinate.is_finite()) {
+    let raw = [read(x1)?, read(y1)?, read(x2)?, read(y2)?];
+    if raw.iter().any(|coordinate| !coordinate.is_finite()) {
         return Err(Error::FlattenFailed {
             reason: format!("{label} coordinates must be finite"),
         });
     }
-    Ok(rectangle)
+    Ok([
+        raw[0].min(raw[2]),
+        raw[1].min(raw[3]),
+        raw[0].max(raw[2]),
+        raw[1].max(raw[3]),
+    ])
+}
+
+fn read_matrix(document: &Document, value: &Object) -> Result<[f32; 6]> {
+    let values = document
+        .dereference(value)
+        .and_then(|(_, object)| object.as_array())
+        .map_err(|error| Error::FlattenFailed {
+            reason: format!("appearance Matrix is not an array: {error}"),
+        })?;
+    let [scale_x, skew_y, skew_x, scale_y, shift_x, shift_y] = values.as_slice() else {
+        return Err(Error::FlattenFailed {
+            reason: "appearance Matrix must contain six numbers".to_owned(),
+        });
+    };
+    let read = |item: &Object| {
+        document
+            .dereference(item)
+            .and_then(|(_, object)| object.as_float())
+            .map_err(|error| Error::FlattenFailed {
+                reason: format!("appearance Matrix contains a non-number: {error}"),
+            })
+    };
+    let matrix = [
+        read(scale_x)?,
+        read(skew_y)?,
+        read(skew_x)?,
+        read(scale_y)?,
+        read(shift_x)?,
+        read(shift_y)?,
+    ];
+    if matrix.iter().any(|entry| !entry.is_finite()) {
+        return Err(Error::FlattenFailed {
+            reason: "appearance Matrix entries must be finite".to_owned(),
+        });
+    }
+    Ok(matrix)
+}
+
+/// Transform all four `BBox` corners by the Form `XObject` `/Matrix` and return
+/// the smallest upright bounding box per ISO 32000-1 Section 12.5.5.
+fn transform_bounding_box(
+    bounding_box: [f32; 4],
+    matrix: [f32; 6],
+    page_number: u32,
+) -> Result<[f32; 4]> {
+    let [scale_x, skew_y, skew_x, scale_y, shift_x, shift_y] = matrix;
+    let corners = [
+        (bounding_box[0], bounding_box[1]),
+        (bounding_box[2], bounding_box[1]),
+        (bounding_box[0], bounding_box[3]),
+        (bounding_box[2], bounding_box[3]),
+    ];
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for (x, y) in corners {
+        let tx = scale_x * x + skew_x * y + shift_x;
+        let ty = skew_y * x + scale_y * y + shift_y;
+        if !tx.is_finite() || !ty.is_finite() {
+            return Err(Error::FlattenFailed {
+                reason: format!("page {page_number} appearance Matrix overflowed coordinates"),
+            });
+        }
+        min_x = min_x.min(tx);
+        min_y = min_y.min(ty);
+        max_x = max_x.max(tx);
+        max_y = max_y.max(ty);
+    }
+    Ok([min_x, min_y, max_x, max_y])
 }
 
 fn resolved_dictionary(document: &Document, value: Option<&Object>) -> Dictionary {

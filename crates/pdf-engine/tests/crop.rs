@@ -45,6 +45,60 @@ fn crops_selected_pages_and_preserves_content() {
 }
 
 #[test]
+fn crops_page_with_indirect_inherited_media_box() {
+    let source = document_with_pages(&["one"]);
+    let mut document = Document::load_mem(&source).expect("test document");
+    let page_id = document.get_pages()[&1];
+    let parent_tree_id = document
+        .get_dictionary(page_id)
+        .expect("page")
+        .get(b"Parent")
+        .expect("parent")
+        .as_reference()
+        .expect("parent ref");
+    let media_box_id = document.add_object(lopdf::Object::Array(vec![
+        0.into(),
+        0.into(),
+        595.into(),
+        842.into(),
+    ]));
+    document
+        .get_dictionary_mut(page_id)
+        .expect("page")
+        .remove(b"MediaBox");
+    document
+        .get_dictionary_mut(parent_tree_id)
+        .expect("pages")
+        .set("MediaBox", media_box_id);
+    let mut indirect_bytes = Vec::new();
+    document
+        .save_to(&mut indirect_bytes)
+        .expect("indirect media box pdf");
+
+    let rectangle = PdfRect {
+        left: 20.0,
+        bottom: 30.0,
+        right: 400.0,
+        top: 600.0,
+    };
+    let bytes = crop(&indirect_bytes, &[], rectangle).expect("indirect MediaBox should crop");
+    let output = Document::load_mem(&bytes).expect("cropped output");
+    let out_page_id = output.get_pages()[&1];
+    let crop_box = output
+        .get_dictionary(out_page_id)
+        .expect("page")
+        .get(b"CropBox")
+        .expect("CropBox")
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(Object::as_float)
+        .collect::<lopdf::Result<Vec<_>>>()
+        .expect("floats");
+    assert_eq!(crop_box, vec![20.0, 30.0, 400.0, 600.0]);
+}
+
+#[test]
 fn rejects_invalid_and_out_of_bounds_rectangles() {
     let source = document_with_pages(&["one"]);
 

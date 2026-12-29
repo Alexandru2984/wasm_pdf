@@ -70,6 +70,26 @@ fn rejects_invalid_ranges() {
 }
 
 #[test]
+fn merges_reordered_documents_preserving_logical_page_order() {
+    let first = document_with_pages(&["one", "two", "three", "four"]);
+    let reordered = pdf_engine::reorder(&first, &[4, 2, 1, 3]).expect("document should reorder");
+    let second = document_with_pages(&["five"]);
+
+    let merged_bytes = merge(&[reordered, second]).expect("reordered document should merge");
+    let merged = Document::load_mem(&merged_bytes).expect("merged bytes should be a PDF");
+
+    assert_eq!(merged.get_pages().len(), 5);
+    assert_eq!(
+        normalize_text(
+            &merged
+                .extract_text(&[1, 2, 3, 4, 5])
+                .expect("text extraction")
+        ),
+        "four\ntwo\none\nthree\nfive"
+    );
+}
+
+#[test]
 fn rejects_missing_and_malformed_inputs() {
     assert_eq!(merge(&[]), Err(Error::NoDocuments));
     assert!(matches!(

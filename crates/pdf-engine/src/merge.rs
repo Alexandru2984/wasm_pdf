@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 
 use crate::page_tree::materialize_page_attributes;
@@ -9,9 +7,9 @@ use crate::{
 
 /// Merge PDF byte buffers in input order.
 ///
-/// Each page is attached to a new flat page tree. Inheritable page attributes
-/// are materialized first so resources defined on an ancestor page tree are not
-/// lost during the move.
+/// Each page is attached to a new flat page tree in exact logical document
+/// order. Inheritable page attributes are materialized first so resources
+/// defined on an ancestor page tree are not lost during the move.
 ///
 /// # Errors
 ///
@@ -29,7 +27,7 @@ pub fn merge(documents: &[Vec<u8>]) -> Result<Vec<u8>> {
     validate_input_size(documents.iter().map(Vec::as_slice))?;
 
     let mut output = Document::with_version("1.7");
-    let mut pages = BTreeMap::<ObjectId, Dictionary>::new();
+    let mut pages = Vec::<(ObjectId, Dictionary)>::new();
     let mut next_object_id = 1;
 
     for (input_index, bytes) in documents.iter().enumerate() {
@@ -41,14 +39,16 @@ pub fn merge(documents: &[Vec<u8>]) -> Result<Vec<u8>> {
         source.renumber_objects_with(next_object_id);
         next_object_id = source.max_id.saturating_add(1);
 
-        for page_id in source.get_pages().into_values() {
+        let source_pages = source.get_pages();
+        pages.reserve(source_pages.len());
+        for page_id in source_pages.into_values() {
             let page = source
                 .get_dictionary(page_id)
                 .map_err(|error| Error::InvalidPdf {
                     input_index,
                     reason: format!("invalid page tree: {error}"),
                 })?;
-            pages.insert(page_id, materialize_page_attributes(&source, page));
+            pages.push((page_id, materialize_page_attributes(&source, page)));
         }
 
         for (object_id, object) in source.objects {
@@ -70,8 +70,12 @@ pub fn merge(documents: &[Vec<u8>]) -> Result<Vec<u8>> {
     let pages_id = output.new_object_id();
     let page_count = u32::try_from(pages.len())
         .map_err(|_| Error::WriteFailed("page count exceeds the PDF integer limit".to_owned()))?;
+    let kids = pages
+        .iter()
+        .map(|(page_id, _)| Object::Reference(*page_id))
+        .collect::<Vec<_>>();
 
-    for (page_id, mut page) in pages.iter().map(|(id, page)| (*id, page.clone())) {
+    for (page_id, mut page) in pages {
         page.set("Parent", pages_id);
         output.objects.insert(page_id, Object::Dictionary(page));
     }
@@ -80,7 +84,7 @@ pub fn merge(documents: &[Vec<u8>]) -> Result<Vec<u8>> {
         pages_id,
         Object::Dictionary(dictionary! {
             "Type" => "Pages",
-            "Kids" => pages.keys().copied().map(Object::Reference).collect::<Vec<_>>(),
+            "Kids" => kids,
             "Count" => page_count,
         }),
     );

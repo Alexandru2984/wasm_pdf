@@ -4,10 +4,13 @@
 //! document transformations here makes them testable on a native target while
 //! the exact same code is compiled into the browser worker.
 
+mod compress;
 mod crop;
+mod delete_pages;
 mod error;
 mod extract_text;
 mod flatten;
+mod inspect;
 mod merge;
 mod page_tree;
 mod reorder;
@@ -15,10 +18,13 @@ mod rotate;
 mod split;
 mod watermark;
 
+pub use compress::{CompressOptions, compress};
 pub use crop::{PdfRect, crop};
+pub use delete_pages::delete_pages;
 pub use error::{Error, Result};
 pub use extract_text::extract_text;
 pub use flatten::flatten;
+pub use inspect::{DocumentInfo, DocumentMetadata, PageInfo, inspect};
 pub use merge::merge;
 pub use reorder::reorder;
 pub use rotate::rotate;

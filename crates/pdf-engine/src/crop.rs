@@ -1,4 +1,4 @@
-use lopdf::Object;
+use lopdf::{Document, Object};
 use serde::{Deserialize, Serialize};
 
 use crate::page_tree::{materialize_page_attributes, selected_pages};
@@ -53,7 +53,7 @@ pub fn crop(document: &[u8], ranges: &[PageRange], rectangle: PdfRect) -> Result
                 page_number,
                 reason: format!("MediaBox is missing: {error}"),
             })
-            .and_then(|value| object_rectangle(value, page_number))?;
+            .and_then(|value| object_rectangle(&output, value, page_number))?;
         if rectangle.left < media_box.left
             || rectangle.bottom < media_box.bottom
             || rectangle.right > media_box.right
@@ -102,27 +102,44 @@ fn validate_rectangle(rectangle: PdfRect) -> Result<()> {
     Ok(())
 }
 
-fn object_rectangle(value: &Object, page_number: u32) -> Result<PdfRect> {
-    let values = value.as_array().map_err(|error| Error::InvalidPage {
-        page_number,
-        reason: format!("MediaBox is not an array: {error}"),
-    })?;
-    let [left, bottom, right, top] = values.as_slice() else {
+pub(crate) fn object_rectangle(
+    document: &Document,
+    value: &Object,
+    page_number: u32,
+) -> Result<PdfRect> {
+    let values = document
+        .dereference(value)
+        .and_then(|(_, object)| object.as_array())
+        .map_err(|error| Error::InvalidPage {
+            page_number,
+            reason: format!("MediaBox is not an array: {error}"),
+        })?;
+    let [x1, y1, x2, y2] = values.as_slice() else {
         return Err(Error::InvalidPage {
             page_number,
             reason: "MediaBox must contain four numbers".to_owned(),
         });
     };
     let read = |coordinate: &Object| {
-        coordinate.as_float().map_err(|error| Error::InvalidPage {
-            page_number,
-            reason: format!("MediaBox contains a non-number: {error}"),
-        })
+        document
+            .dereference(coordinate)
+            .and_then(|(_, object)| object.as_float())
+            .map_err(|error| Error::InvalidPage {
+                page_number,
+                reason: format!("MediaBox contains a non-number: {error}"),
+            })
     };
+    let (x1, y1, x2, y2) = (read(x1)?, read(y1)?, read(x2)?, read(y2)?);
+    if ![x1, y1, x2, y2].iter().all(|value| value.is_finite()) {
+        return Err(Error::InvalidPage {
+            page_number,
+            reason: "MediaBox coordinates must be finite".to_owned(),
+        });
+    }
     Ok(PdfRect {
-        left: read(left)?,
-        bottom: read(bottom)?,
-        right: read(right)?,
-        top: read(top)?,
+        left: x1.min(x2),
+        bottom: y1.min(y2),
+        right: x1.max(x2),
+        top: y1.max(y2),
     })
 }
