@@ -1,12 +1,14 @@
 //! CSP-safe SVG visual components (no inline `style=` attributes) for
-//! interactive page selection, visual page reordering, `CropBox` preview, and
-//! live watermark geometry preview.
+//! interactive page selection, visual page reordering, drag-to-draw `CropBox`
+//! and `Redact` overlays, and drag-to-place watermark geometry previews.
 
 use std::collections::BTreeSet;
 
+use wasm_bindgen::JsCast;
+use web_sys::{Element, PointerEvent};
 use yew::prelude::*;
 
-use crate::worker::{PageInfo, PageRange, PdfRect, WatermarkOptions};
+use crate::worker::{PageInfo, PageRange, PdfRect, RedactionRegion, WatermarkOptions};
 
 const MAX_RENDERED_CARDS: usize = 120;
 
@@ -246,6 +248,8 @@ pub fn reorder_grid(props: &ReorderGridProps) -> Html {
 pub struct CropPreviewProps {
     pub media_box: PdfRect,
     pub crop_box: Option<PdfRect>,
+    pub disabled: bool,
+    pub on_change: Callback<PdfRect>,
 }
 
 #[function_component(CropPreview)]
@@ -254,19 +258,55 @@ pub fn crop_preview(props: &CropPreviewProps) -> Html {
     let width = (media.right - media.left).max(1.0);
     let height = (media.top - media.bottom).max(1.0);
     let view_box = format!("0 0 {width:.1} {height:.1}");
+    let drag_origin = use_state(|| None::<(f32, f32)>);
 
-    let crop_rect = props.crop_box.map(|rect| {
-        let cx = (rect.left - media.left).clamp(0.0, width);
-        let cy = (media.top - rect.top).clamp(0.0, height);
-        let cw = (rect.right - rect.left).clamp(0.0, width - cx);
-        let ch = (rect.top - rect.bottom).clamp(0.0, height - cy);
-        (cx, cy, cw, ch)
-    });
+    let onpointerdown = {
+        let drag_origin = drag_origin.clone();
+        let disabled = props.disabled;
+        Callback::from(move |event: PointerEvent| {
+            if disabled {
+                return;
+            }
+            if let Some(point) = pointer_to_pdf_coords(&event, media) {
+                event.prevent_default();
+                drag_origin.set(Some(point));
+            }
+        })
+    };
+    let onpointermove = {
+        let drag_origin = drag_origin.clone();
+        let on_change = props.on_change.clone();
+        Callback::from(move |event: PointerEvent| {
+            let Some((x0, y0)) = *drag_origin else {
+                return;
+            };
+            if let Some((x1, y1)) = pointer_to_pdf_coords(&event, media)
+                && let Some(rect) = normalized_rect(x0, y0, x1, y1, media)
+            {
+                on_change.emit(rect);
+            }
+        })
+    };
+    let finish_drag = {
+        let drag_origin = drag_origin.clone();
+        Callback::from(move |_: PointerEvent| drag_origin.set(None))
+    };
+
+    let crop_rect = props.crop_box.map(|rect| pdf_rect_to_svg(rect, media));
 
     html! {
         <div class="preview-box" aria-label="Previzualizare CropBox">
-            <span class="field-label">{"Previzualizare decupare (MediaBox → CropBox)"}</span>
-            <svg class="preview-svg" viewBox={view_box} role="img" aria-label="Diagramă CropBox">
+            <span class="field-label">{"Previzualizare interactivă · trage cu mouse-ul pentru a decupa"}</span>
+            <svg
+                class="preview-svg interactive-svg"
+                viewBox={view_box}
+                role="img"
+                aria-label="Diagramă CropBox"
+                onpointerdown={onpointerdown}
+                onpointermove={onpointermove}
+                onpointerup={finish_drag.clone()}
+                onpointerleave={finish_drag}
+            >
                 <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
                 if let Some((cx, cy, cw, ch)) = crop_rect {
                     <rect
@@ -286,6 +326,8 @@ pub fn crop_preview(props: &CropPreviewProps) -> Html {
 pub struct WatermarkPreviewProps {
     pub media_box: PdfRect,
     pub options: Option<WatermarkOptions>,
+    pub disabled: bool,
+    pub on_move: Callback<(f32, f32)>,
 }
 
 #[function_component(WatermarkPreview)]
@@ -294,6 +336,39 @@ pub fn watermark_preview(props: &WatermarkPreviewProps) -> Html {
     let width = (media.right - media.left).max(1.0);
     let height = (media.top - media.bottom).max(1.0);
     let view_box = format!("0 0 {width:.1} {height:.1}");
+    let dragging = use_state(|| false);
+
+    let onpointerdown = {
+        let dragging = dragging.clone();
+        let on_move = props.on_move.clone();
+        let disabled = props.disabled;
+        Callback::from(move |event: PointerEvent| {
+            if disabled {
+                return;
+            }
+            if let Some(point) = pointer_to_pdf_coords(&event, media) {
+                event.prevent_default();
+                dragging.set(true);
+                on_move.emit(point);
+            }
+        })
+    };
+    let onpointermove = {
+        let dragging = dragging.clone();
+        let on_move = props.on_move.clone();
+        Callback::from(move |event: PointerEvent| {
+            if !*dragging {
+                return;
+            }
+            if let Some(point) = pointer_to_pdf_coords(&event, media) {
+                on_move.emit(point);
+            }
+        })
+    };
+    let stop_drag = {
+        let dragging = dragging.clone();
+        Callback::from(move |_: PointerEvent| dragging.set(false))
+    };
 
     let overlay = props.options.as_ref().map(|opts| {
         let sx = opts.x - media.left;
@@ -315,13 +390,171 @@ pub fn watermark_preview(props: &WatermarkPreviewProps) -> Html {
 
     html! {
         <div class="preview-box" aria-label="Previzualizare Watermark">
-            <span class="field-label">{"Previzualizare poziție watermark"}</span>
-            <svg class="preview-svg" viewBox={view_box} role="img" aria-label="Diagramă watermark">
+            <span class="field-label">{"Previzualizare interactivă · click sau trage pentru a muta watermark-ul"}</span>
+            <svg
+                class="preview-svg interactive-svg"
+                viewBox={view_box}
+                role="img"
+                aria-label="Diagramă watermark"
+                onpointerdown={onpointerdown}
+                onpointermove={onpointermove}
+                onpointerup={stop_drag.clone()}
+                onpointerleave={stop_drag}
+            >
                 <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
                 {overlay}
             </svg>
         </div>
     }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct RedactPreviewProps {
+    pub page_number: u32,
+    pub media_box: PdfRect,
+    pub regions: Vec<RedactionRegion>,
+    pub disabled: bool,
+    pub on_add_region: Callback<RedactionRegion>,
+}
+
+#[function_component(RedactPreview)]
+pub fn redact_preview(props: &RedactPreviewProps) -> Html {
+    let media = props.media_box;
+    let width = (media.right - media.left).max(1.0);
+    let height = (media.top - media.bottom).max(1.0);
+    let view_box = format!("0 0 {width:.1} {height:.1}");
+    let drag_origin = use_state(|| None::<(f32, f32)>);
+    let draft_rect = use_state(|| None::<PdfRect>);
+
+    let onpointerdown = {
+        let drag_origin = drag_origin.clone();
+        let draft_rect = draft_rect.clone();
+        let disabled = props.disabled;
+        Callback::from(move |event: PointerEvent| {
+            if disabled {
+                return;
+            }
+            if let Some(point) = pointer_to_pdf_coords(&event, media) {
+                event.prevent_default();
+                drag_origin.set(Some(point));
+                draft_rect.set(None);
+            }
+        })
+    };
+    let onpointermove = {
+        let drag_origin = drag_origin.clone();
+        let draft_rect = draft_rect.clone();
+        Callback::from(move |event: PointerEvent| {
+            let Some((x0, y0)) = *drag_origin else {
+                return;
+            };
+            if let Some((x1, y1)) = pointer_to_pdf_coords(&event, media) {
+                draft_rect.set(normalized_rect(x0, y0, x1, y1, media));
+            }
+        })
+    };
+    let commit_drag = {
+        let drag_origin = drag_origin.clone();
+        let draft_rect = draft_rect.clone();
+        let on_add_region = props.on_add_region.clone();
+        let page_number = props.page_number;
+        Callback::from(move |_: PointerEvent| {
+            if let Some(rectangle) = *draft_rect {
+                on_add_region.emit(RedactionRegion {
+                    page: page_number,
+                    rectangle,
+                });
+            }
+            drag_origin.set(None);
+            draft_rect.set(None);
+        })
+    };
+
+    let page_boxes = props
+        .regions
+        .iter()
+        .filter(|region| region.page == props.page_number)
+        .map(|region| pdf_rect_to_svg(region.rectangle, media))
+        .collect::<Vec<_>>();
+    let draft_svg = (*draft_rect).map(|rect| pdf_rect_to_svg(rect, media));
+
+    html! {
+        <div class="preview-box" aria-label="Editor vizual redactare">
+            <span class="field-label">{format!("Pagina {} · trage pentru a desena o zonă de redactare", props.page_number)}</span>
+            <svg
+                class="preview-svg interactive-svg"
+                viewBox={view_box}
+                role="img"
+                aria-label="Diagramă redactare"
+                onpointerdown={onpointerdown}
+                onpointermove={onpointermove}
+                onpointerup={commit_drag.clone()}
+                onpointerleave={commit_drag}
+            >
+                <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
+                {page_boxes.into_iter().map(|(x, y, w, h)| html! {
+                    <rect
+                        x={format!("{x:.1}")}
+                        y={format!("{y:.1}")}
+                        width={format!("{w:.1}")}
+                        height={format!("{h:.1}")}
+                        class="preview-redact"
+                    />
+                }).collect::<Html>()}
+                if let Some((x, y, w, h)) = draft_svg {
+                    <rect
+                        x={format!("{x:.1}")}
+                        y={format!("{y:.1}")}
+                        width={format!("{w:.1}")}
+                        height={format!("{h:.1}")}
+                        class="preview-crop"
+                    />
+                }
+            </svg>
+        </div>
+    }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn pointer_to_pdf_coords(event: &PointerEvent, media: PdfRect) -> Option<(f32, f32)> {
+    let element = event.current_target()?.dyn_into::<Element>().ok()?;
+    let bounds = element.get_bounding_client_rect();
+    if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+        return None;
+    }
+    let rx =
+        ((f64::from(event.client_x()) - bounds.left()) / bounds.width()).clamp(0.0, 1.0) as f32;
+    let ry =
+        ((f64::from(event.client_y()) - bounds.top()) / bounds.height()).clamp(0.0, 1.0) as f32;
+    let pdf_x = media.left + rx * (media.right - media.left);
+    let pdf_y = media.top - ry * (media.top - media.bottom);
+    Some((pdf_x.round(), pdf_y.round()))
+}
+
+fn normalized_rect(x0: f32, y0: f32, x1: f32, y1: f32, media: PdfRect) -> Option<PdfRect> {
+    let left = x0.min(x1).clamp(media.left, media.right);
+    let right = x0.max(x1).clamp(media.left, media.right);
+    let bottom = y0.min(y1).clamp(media.bottom, media.top);
+    let top = y0.max(y1).clamp(media.bottom, media.top);
+    if right - left < 8.0 || top - bottom < 8.0 {
+        return None;
+    }
+    Some(PdfRect {
+        left,
+        bottom,
+        right,
+        top,
+    })
+}
+
+fn pdf_rect_to_svg(rect: PdfRect, media: PdfRect) -> (f32, f32, f32, f32) {
+    let width = (media.right - media.left).max(1.0);
+    let height = (media.top - media.bottom).max(1.0);
+    let x = (rect.left - media.left).clamp(0.0, width);
+    let y = (media.top - rect.top).clamp(0.0, height);
+    let w = (rect.right - rect.left).clamp(0.0, width - x);
+    let h = (rect.top - rect.bottom).clamp(0.0, height - y);
+    (x, y, w, h)
 }
 
 fn thumb_rect(width: f32, height: f32) -> (f32, f32, f32, f32) {
@@ -331,7 +564,7 @@ fn thumb_rect(width: f32, height: f32) -> (f32, f32, f32, f32) {
     let scale = (max_dim / safe_w).min(max_dim / safe_h);
     let rw = (safe_w * scale).max(10.0);
     let rh = (safe_h * scale).max(10.0);
-    ((rw), (rh), (64.0 - rw) * 0.5, (64.0 - rh) * 0.5)
+    (rw, rh, (64.0 - rw) * 0.5, (64.0 - rh) * 0.5)
 }
 
 #[cfg(test)]
@@ -353,5 +586,21 @@ mod tests {
             12,
         );
         assert_eq!(expanded, BTreeSet::from([1, 2, 3, 5, 10, 11, 12]));
+    }
+
+    #[test]
+    fn normalizes_drag_rectangles_and_rejects_tiny_clicks() {
+        let media = PdfRect {
+            left: 0.0,
+            bottom: 0.0,
+            right: 595.0,
+            top: 842.0,
+        };
+        assert_eq!(normalized_rect(100.0, 100.0, 103.0, 104.0, media), None);
+        let rect = normalized_rect(300.0, 600.0, 100.0, 400.0, media).expect("valid drag rect");
+        assert!((rect.left - 100.0).abs() < 0.01);
+        assert!((rect.bottom - 400.0).abs() < 0.01);
+        assert!((rect.right - 300.0).abs() < 0.01);
+        assert!((rect.top - 600.0).abs() < 0.01);
     }
 }

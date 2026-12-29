@@ -13,28 +13,40 @@ use seo::{
 };
 use serde::Serialize;
 use visual::{
-    CropPreview, PageSelectorGrid, ReorderGrid, WatermarkPreview, expand_ranges,
+    CropPreview, PageSelectorGrid, RedactPreview, ReorderGrid, WatermarkPreview, expand_ranges,
     pages_to_range_string,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{
-    BlobPropertyBag, DragEvent, Event, File, HtmlInputElement, HtmlSelectElement, InputEvent,
-    MouseEvent, Url,
+    BlobPropertyBag, DragEvent, Event, File, FilePropertyBag, HtmlInputElement, HtmlSelectElement,
+    InputEvent, MouseEvent, Url,
 };
 use worker::{
     CompressOptions, DocumentInfo, ImagePageSize, ImagesToPdfOptions, MetadataUpdate, Operation,
-    OperationOptions, PageNumberOptions, PageNumberPosition, PageRange, PdfRect, WatermarkOptions,
-    WorkerResponse,
+    OperationOptions, PageNumberOptions, PageNumberPosition, PageRange, PdfRect, RedactionRegion,
+    WatermarkOptions, WorkerResponse,
 };
 use yew::prelude::*;
 
 const MAX_WATERMARK_CHARS: usize = 256;
+
+const CHAIN_TARGETS: [(Operation, &str); 8] = [
+    (Operation::Compress, "Compress"),
+    (Operation::Watermark, "Watermark"),
+    (Operation::PageNumbers, "Numerotare"),
+    (Operation::Redact, "Redact"),
+    (Operation::Split, "Split"),
+    (Operation::Rotate, "Rotate"),
+    (Operation::UpdateMetadata, "Metadate"),
+    (Operation::ExtractImages, "Extrage imagini"),
+];
 
 #[derive(Clone, PartialEq)]
 struct DownloadFile {
     name: String,
     url: String,
     size_bytes: u64,
+    chain_pdf: Option<File>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -72,6 +84,9 @@ fn app() -> Html {
     let meta_creator = use_state(String::new);
     let meta_producer = use_state(String::new);
     let meta_clear_xmp = use_state(|| true);
+    let redact_page = use_state(|| 1_u32);
+    let redact_box_text = use_state(|| "72, 680, 320, 740".to_owned());
+    let redaction_regions = use_state(Vec::<RedactionRegion>::new);
     let busy = use_state(|| false);
     let error = use_state(|| None::<String>);
     let downloads = use_state(Vec::<DownloadFile>::new);
@@ -196,6 +211,8 @@ fn app() -> Html {
         let process_summary = process_summary.clone();
         let range_text = range_text.clone();
         let order_text = order_text.clone();
+        let redact_page = redact_page.clone();
+        let redaction_regions = redaction_regions.clone();
         let error = error.clone();
         Callback::from(move |next: Operation| {
             operation.set(next);
@@ -206,12 +223,45 @@ fn app() -> Html {
                 _ => String::new(),
             });
             order_text.set(String::new());
+            redact_page.set(1);
+            redaction_regions.set(Vec::new());
             files.set(Vec::new());
             doc_info.set(None);
             error.set(None);
             process_summary.set(None);
             revoke_downloads(&downloads);
             downloads.set(Vec::new());
+        })
+    };
+
+    let chain_pdf_to = {
+        let operation = operation.clone();
+        let files = files.clone();
+        let doc_info = doc_info.clone();
+        let downloads = downloads.clone();
+        let process_summary = process_summary.clone();
+        let range_text = range_text.clone();
+        let order_text = order_text.clone();
+        let redact_page = redact_page.clone();
+        let redaction_regions = redaction_regions.clone();
+        let error = error.clone();
+        Callback::from(move |(next, file): (Operation, File)| {
+            operation.set(next);
+            sync_head_and_url(next, true);
+            range_text.set(match next {
+                Operation::Split => "1-1".to_owned(),
+                Operation::DeletePages => "1".to_owned(),
+                _ => String::new(),
+            });
+            order_text.set(String::new());
+            redact_page.set(1);
+            redaction_regions.set(Vec::new());
+            doc_info.set(None);
+            error.set(None);
+            process_summary.set(None);
+            revoke_downloads(&downloads);
+            downloads.set(Vec::new());
+            files.set(vec![file]);
         })
     };
 
@@ -374,6 +424,7 @@ fn app() -> Html {
         let meta_creator = meta_creator.clone();
         let meta_producer = meta_producer.clone();
         let meta_clear_xmp = meta_clear_xmp.clone();
+        let redaction_regions = redaction_regions.clone();
         let busy = busy.clone();
         let error = error.clone();
         let downloads = downloads.clone();
@@ -401,6 +452,7 @@ fn app() -> Html {
                         | Operation::Crop
                         | Operation::Watermark
                         | Operation::ExtractText
+                        | Operation::ExtractImages
                         | Operation::PageNumbers
                 ) && !range_text.trim().is_empty())
             {
@@ -485,6 +537,18 @@ fn app() -> Html {
                     producer: (*meta_producer).clone(),
                     clear_xmp: *meta_clear_xmp,
                 });
+            let redactions = if current_operation == Operation::Redact {
+                let regions = (*redaction_regions).clone();
+                if regions.is_empty() {
+                    error.set(Some(
+                        "Desenează sau adaugă cel puțin o zonă de redactare.".to_owned(),
+                    ));
+                    return;
+                }
+                regions
+            } else {
+                Vec::new()
+            };
             let compress = CompressOptions {
                 strip_metadata: *strip_metadata,
             };
@@ -514,6 +578,7 @@ fn app() -> Html {
                         images_to_pdf,
                         page_numbers,
                         metadata,
+                        redactions,
                     },
                 )
                 .await
@@ -584,6 +649,8 @@ fn app() -> Html {
     let is_crop = *operation == Operation::Crop;
     let is_watermark = *operation == Operation::Watermark;
     let is_extract_text = *operation == Operation::ExtractText;
+    let is_extract_images = *operation == Operation::ExtractImages;
+    let is_redact = *operation == Operation::Redact;
     let is_flatten = *operation == Operation::Flatten;
     let is_compress = *operation == Operation::Compress;
     let is_delete_pages = *operation == Operation::DeletePages;
@@ -597,6 +664,7 @@ fn app() -> Html {
         || is_crop
         || is_watermark
         || is_extract_text
+        || is_extract_images
         || is_page_numbers;
     let total_selected_bytes = total_file_bytes(&files);
     let file_summary = if files.is_empty() {
@@ -630,6 +698,12 @@ fn app() -> Html {
             },
             |page| page.media_box,
         );
+    let redact_page_count = doc_info.as_ref().map_or(1, |info| info.page_count.max(1));
+    let active_redact_page = (*redact_page).clamp(1, redact_page_count);
+    let active_redact_media = doc_info
+        .as_ref()
+        .and_then(|info| info.pages.iter().find(|p| p.number == active_redact_page))
+        .map_or(preview_media_box, |page| page.media_box);
 
     html! {
         <main class="shell">
@@ -844,6 +918,8 @@ fn app() -> Html {
                                 "Pagini pentru watermark"
                             } else if is_extract_text {
                                 "Pagini pentru extragerea textului"
+                            } else if is_extract_images {
+                                "Pagini pentru extragerea imaginilor"
                             } else if is_delete_pages {
                                 "Pagini de șters"
                             } else if is_page_numbers {
@@ -1015,6 +1091,16 @@ fn app() -> Html {
                         <CropPreview
                             media_box={preview_media_box}
                             crop_box={parse_rectangle(&crop_text).ok()}
+                            disabled={*busy}
+                            on_change={{
+                                let crop_text = crop_text.clone();
+                                Callback::from(move |rect: PdfRect| {
+                                    crop_text.set(format!(
+                                        "{:.0}, {:.0}, {:.0}, {:.0}",
+                                        rect.left, rect.bottom, rect.right, rect.top
+                                    ));
+                                })
+                            }}
                         />
                     </div>
                 }
@@ -1107,6 +1193,25 @@ fn app() -> Html {
                         <WatermarkPreview
                             media_box={preview_media_box}
                             options={parse_watermark(&watermark_text, &watermark_geometry).ok()}
+                            disabled={*busy}
+                            on_move={{
+                                let watermark_geometry = watermark_geometry.clone();
+                                Callback::from(move |(nx, ny): (f32, f32)| {
+                                    let tail = watermark_geometry
+                                        .split(',')
+                                        .skip(2)
+                                        .map(str::trim)
+                                        .collect::<Vec<_>>();
+                                    if tail.len() == 3 {
+                                        watermark_geometry.set(format!(
+                                            "{nx:.0}, {ny:.0}, {}, {}, {}",
+                                            tail[0], tail[1], tail[2]
+                                        ));
+                                    } else {
+                                        watermark_geometry.set(format!("{nx:.0}, {ny:.0}, 48, 30, 0.25"));
+                                    }
+                                })
+                            }}
                         />
                     </div>
                 }
@@ -1317,6 +1422,183 @@ fn app() -> Html {
                     </div>
                 }
 
+                if is_redact {
+                    <div class="range-field">
+                        <div class="field-row">
+                            <label class="field-label" for="redact-page-select">{"Redactare permanentă (șterge conținutul real)"}</label>
+                            <div class="preset-row">
+                                <button
+                                    type="button"
+                                    class="inline-action"
+                                    disabled={*busy}
+                                    onclick={{
+                                        let redaction_regions = redaction_regions.clone();
+                                        let media = active_redact_media;
+                                        Callback::from(move |_| {
+                                            let mut next = (*redaction_regions).clone();
+                                            next.push(RedactionRegion {
+                                                page: active_redact_page,
+                                                rectangle: PdfRect {
+                                                    left: media.left + 24.0,
+                                                    bottom: (media.top - 72.0).max(media.bottom + 12.0),
+                                                    right: (media.right - 24.0).max(media.left + 36.0),
+                                                    top: media.top - 12.0,
+                                                },
+                                            });
+                                            redaction_regions.set(next);
+                                        })
+                                    }}
+                                >
+                                    {"+ Antet (sus)"}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="inline-action"
+                                    disabled={*busy}
+                                    onclick={{
+                                        let redaction_regions = redaction_regions.clone();
+                                        let media = active_redact_media;
+                                        Callback::from(move |_| {
+                                            let mut next = (*redaction_regions).clone();
+                                            next.push(RedactionRegion {
+                                                page: active_redact_page,
+                                                rectangle: PdfRect {
+                                                    left: media.left + 24.0,
+                                                    bottom: media.bottom + 12.0,
+                                                    right: (media.right - 24.0).max(media.left + 36.0),
+                                                    top: (media.bottom + 64.0).min(media.top - 12.0),
+                                                },
+                                            });
+                                            redaction_regions.set(next);
+                                        })
+                                    }}
+                                >
+                                    {"+ Subsol (jos)"}
+                                </button>
+                                if !redaction_regions.is_empty() {
+                                    <button
+                                        type="button"
+                                        class="inline-action"
+                                        disabled={*busy}
+                                        onclick={{
+                                            let redaction_regions = redaction_regions.clone();
+                                            Callback::from(move |_| redaction_regions.set(Vec::new()))
+                                        }}
+                                    >
+                                        {"Șterge toate"}
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                        <div class="two-col-fields">
+                            <div class="range-field">
+                                <label class="field-label" for="redact-page-select">{"Pagina activă"}</label>
+                                <select
+                                    id="redact-page-select"
+                                    disabled={*busy}
+                                    onchange={{
+                                        let redact_page = redact_page.clone();
+                                        Callback::from(move |event: Event| {
+                                            let val = event.target_unchecked_into::<HtmlSelectElement>().value();
+                                            redact_page.set(val.parse::<u32>().unwrap_or(1));
+                                        })
+                                    }}
+                                >
+                                    {(1..=redact_page_count.min(200)).map(|num| html! {
+                                        <option value={num.to_string()} selected={num == active_redact_page}>
+                                            {format!("Pagina {num}")}
+                                        </option>
+                                    }).collect::<Html>()}
+                                </select>
+                            </div>
+                            <div class="range-field">
+                                <div class="field-row">
+                                    <label class="field-label" for="redact-manual-box">{"Zonă manuală (l, b, r, t)"}</label>
+                                    <button
+                                        type="button"
+                                        class="inline-action"
+                                        disabled={*busy}
+                                        onclick={{
+                                            let redact_box_text = redact_box_text.clone();
+                                            let redaction_regions = redaction_regions.clone();
+                                            let error = error.clone();
+                                            Callback::from(move |_| {
+                                                match parse_rectangle(&redact_box_text) {
+                                                    Ok(rectangle) => {
+                                                        let mut next = (*redaction_regions).clone();
+                                                        next.push(RedactionRegion { page: active_redact_page, rectangle });
+                                                        redaction_regions.set(next);
+                                                        error.set(None);
+                                                    }
+                                                    Err(message) => error.set(Some(message)),
+                                                }
+                                            })
+                                        }}
+                                    >
+                                        {"+ Adaugă zona"}
+                                    </button>
+                                </div>
+                                <input
+                                    id="redact-manual-box"
+                                    type="text"
+                                    value={(*redact_box_text).clone()}
+                                    disabled={*busy}
+                                    oninput={{
+                                        let redact_box_text = redact_box_text.clone();
+                                        Callback::from(move |event: InputEvent| {
+                                            redact_box_text.set(event.target_unchecked_into::<HtmlInputElement>().value());
+                                        })
+                                    }}
+                                />
+                            </div>
+                        </div>
+                        <RedactPreview
+                            page_number={active_redact_page}
+                            media_box={active_redact_media}
+                            regions={(*redaction_regions).clone()}
+                            disabled={*busy}
+                            on_add_region={{
+                                let redaction_regions = redaction_regions.clone();
+                                Callback::from(move |region: RedactionRegion| {
+                                    let mut next = (*redaction_regions).clone();
+                                    next.push(region);
+                                    redaction_regions.set(next);
+                                })
+                            }}
+                        />
+                        if !redaction_regions.is_empty() {
+                            <ul class="queue-list">
+                                {redaction_regions.iter().enumerate().map(|(index, region)| {
+                                    let remove = {
+                                        let redaction_regions = redaction_regions.clone();
+                                        Callback::from(move |_| {
+                                            let mut next = (*redaction_regions).clone();
+                                            next.remove(index);
+                                            redaction_regions.set(next);
+                                        })
+                                    };
+                                    html! {
+                                        <li class="queue-item">
+                                            <span class="queue-meta">
+                                                <strong>{format!("Pag. {}", region.page)}</strong>
+                                                <small>{format!(
+                                                    "[{:.0}, {:.0}, {:.0}, {:.0}]",
+                                                    region.rectangle.left,
+                                                    region.rectangle.bottom,
+                                                    region.rectangle.right,
+                                                    region.rectangle.top
+                                                )}</small>
+                                            </span>
+                                            <button type="button" class="icon-button" aria-label="Elimină zona" disabled={*busy} onclick={remove}>{"×"}</button>
+                                        </li>
+                                    }
+                                }).collect::<Html>()}
+                            </ul>
+                        }
+                        <small>{"Elimină fizic textul, Form/Image XObjects și adnotările care intersectează zonele selectate, apoi aplică bare negre opace și elimină obiectele orfane."}</small>
+                    </div>
+                }
+
                 if is_flatten {
                     <div class="notice">
                         {"Câmpurile de formular AcroForm (inclusiv appearance matrices complexe) sunt transformate în conținut permanent. Linkurile și comentariile rămân adnotări."}
@@ -1354,13 +1636,33 @@ fn app() -> Html {
                         </div>
                         <div class="download-list">
                             {downloads.iter().map(|file| html! {
-                                <a class="download-link" href={file.url.clone()} download={file.name.clone()}>
-                                    <span>{&file.name}</span>
-                                    <span class="download-right">
-                                        <small>{format_bytes(file.size_bytes)}</small>
-                                        <span aria-hidden="true">{"↓"}</span>
-                                    </span>
-                                </a>
+                                <div>
+                                    <a class="download-link" href={file.url.clone()} download={file.name.clone()}>
+                                        <span>{&file.name}</span>
+                                        <span class="download-right">
+                                            <small>{format_bytes(file.size_bytes)}</small>
+                                            <span aria-hidden="true">{"↓"}</span>
+                                        </span>
+                                    </a>
+                                    if let Some(pdf_file) = file.chain_pdf.clone() {
+                                        <div class="chain-bar">
+                                            <span class="chain-label">{"Continuă direct în:"}</span>
+                                            {CHAIN_TARGETS.iter().filter(|(op, _)| *op != *operation).map(|&(target_op, label)| {
+                                                let chain_pdf_to = chain_pdf_to.clone();
+                                                let pdf_file = pdf_file.clone();
+                                                html! {
+                                                    <button
+                                                        type="button"
+                                                        class="inline-action"
+                                                        onclick={Callback::from(move |_| chain_pdf_to.emit((target_op, pdf_file.clone())))}
+                                                    >
+                                                        {label}
+                                                    </button>
+                                                }
+                                            }).collect::<Html>()}
+                                        </div>
+                                    }
+                                </div>
                             }).collect::<Html>()}
                         </div>
                     </div>
@@ -1381,11 +1683,11 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Zero upload de documente"}</h3>
-                        <p>{"Conținutul PDF și imaginile nu părăsesc browserul. 13 operații reale: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text și Flatten."}</p>
+                        <p>{"Conținutul PDF și imaginile nu părăsesc browserul. 15 operații reale: Merge, Split, Compress, Delete Pages, Imagini → PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text, Extrage imagini, Redact și Flatten."}</p>
                     </article>
                     <article class="feature-card">
-                        <h3>{"Organizator vizual & previzualizări live"}</h3>
-                        <p>{"Inspectorul citește rapid paginile și metadatele fără rescriere, oferind selecție vizuală pe pagini, reordonare rapidă și previzualizare CropBox/Watermark."}</p>
+                        <h3>{"Organizator vizual & pipeline local"}</h3>
+                        <p>{"Inspectorul citește instant paginile și metadatele, oferind desenare directă pe SVG pentru Crop/Redact/Watermark și continuarea rezultatului în altă unealtă fără re-upload."}</p>
                     </article>
                 </div>
                 <div class="faq-list">
@@ -1395,7 +1697,7 @@ fn app() -> Html {
                     </details>
                     <details class="faq-item">
                         <summary>{"Ce operații PDF sunt suportate momentan?"}</summary>
-                        <p>{"Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8 și Flatten AcroForm."}</p>
+                        <p>{"Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8, Extrage imagini JPG/PNG, Redact permanent și Flatten AcroForm."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Funcționează și cu PDF-uri protejate prin parolă?"}</summary>
@@ -1421,10 +1723,18 @@ impl worker::WorkerFile {
             .map_err(|error| format!("Nu am putut crea rezultatul: {error:?}"))?;
         let url = Url::create_object_url_with_blob(&blob)
             .map_err(|error| format!("Nu am putut crea linkul: {error:?}"))?;
+        let chain_pdf = if self.mime_type == "application/pdf" {
+            let file_options = FilePropertyBag::new();
+            file_options.set_type(&self.mime_type);
+            File::new_with_u8_array_sequence_and_options(&parts, &self.name, &file_options).ok()
+        } else {
+            None
+        };
         Ok(DownloadFile {
             name: self.name,
             url,
             size_bytes: u64::from(self.size_bytes),
+            chain_pdf,
         })
     }
 }

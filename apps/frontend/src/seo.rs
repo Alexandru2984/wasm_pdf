@@ -13,7 +13,7 @@ pub struct ToolSeo {
     pub action_label: &'static str,
 }
 
-pub const TOOLS: [ToolSeo; 13] = [
+pub const TOOLS: [ToolSeo; 15] = [
     ToolSeo {
         operation: Operation::Merge,
         path: "/merge",
@@ -121,6 +121,24 @@ pub const TOOLS: [ToolSeo; 13] = [
         title: "Extrage text din PDF în UTF-8 · PDF Editor Rust/WASM",
         description: "Exportă textul existent din paginile selectate ale unui PDF într-un fișier UTF-8, procesat exclusiv local în browser.",
         action_label: "Extrage textul",
+    },
+    ToolSeo {
+        operation: Operation::ExtractImages,
+        path: "/extract-images",
+        nav_label: "Extrage imagini",
+        option_label: "Extract Images — exportă JPG și PNG",
+        title: "Extrage imagini JPG și PNG din PDF local · PDF Editor Rust/WASM",
+        description: "Exportă imaginile încorporate JPEG (fără pierderi) și PNG (cu transparență SMask) dintr-un PDF direct în browser, fără upload.",
+        action_label: "Extrage imaginile",
+    },
+    ToolSeo {
+        operation: Operation::Redact,
+        path: "/redact",
+        nav_label: "Redact",
+        option_label: "Redact — șterge conținut sensibil",
+        title: "Redactează permanent zone din PDF local · PDF Editor Rust/WASM",
+        description: "Elimină real textul, imaginile și adnotările din zonele selectate ale PDF-ului direct în browser prin WebAssembly, fără upload.",
+        action_label: "Redactează permanent",
     },
     ToolSeo {
         operation: Operation::Flatten,
@@ -252,7 +270,7 @@ mod tests {
             assert!(tool.description.chars().count() >= 70);
             assert!(tool.description.chars().count() <= 170);
         }
-        assert_eq!(unique_paths.len(), 13);
+        assert_eq!(unique_paths.len(), 15);
         assert_eq!(operation_from_path("/"), Operation::Merge);
         assert_eq!(operation_from_path("/unknown-route"), Operation::Merge);
     }

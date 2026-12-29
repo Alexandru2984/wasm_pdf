@@ -615,11 +615,17 @@ select:focus,
 
 .preview-svg {
   display: block;
-  width: min(260px, 100%);
-  max-height: 280px;
+  width: min(280px, 100%);
+  max-height: 300px;
   margin: 10px auto 0;
   background: rgba(21, 23, 19, 0.08);
   border: 1px solid #9fa495;
+}
+
+.interactive-svg {
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
 }
 
 .preview-media {
@@ -633,6 +639,30 @@ select:focus,
   stroke: #151713;
   stroke-width: 3;
   stroke-dasharray: 10 6;
+}
+
+.preview-redact {
+  fill: rgba(18, 20, 15, 0.92);
+  stroke: #d9ff43;
+  stroke-width: 2;
+}
+
+.chain-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  background: rgba(21, 23, 19, 0.05);
+  border: 1px dashed #9fa495;
+}
+
+.chain-label {
+  font: 600 0.72rem/1 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #485040;
 }
 
 .preview-watermark-text {

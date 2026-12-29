@@ -28,6 +28,8 @@ pub enum Operation {
     ImagesToPdf,
     PageNumbers,
     UpdateMetadata,
+    Redact,
+    ExtractImages,
     Inspect,
     Unknown,
 }
@@ -48,6 +50,8 @@ impl Operation {
             Self::ImagesToPdf => "images_to_pdf",
             Self::PageNumbers => "page_numbers",
             Self::UpdateMetadata => "update_metadata",
+            Self::Redact => "redact",
+            Self::ExtractImages => "extract_images",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -68,6 +72,8 @@ impl Operation {
             "images_to_pdf" => Self::ImagesToPdf,
             "page_numbers" => Self::PageNumbers,
             "update_metadata" => Self::UpdateMetadata,
+            "redact" => Self::Redact,
+            "extract_images" => Self::ExtractImages,
             "inspect" => Self::Inspect,
             _ => Self::Unknown,
         }
@@ -86,6 +92,12 @@ pub struct PdfRect {
     pub bottom: f32,
     pub right: f32,
     pub top: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RedactionRegion {
+    pub page: u32,
+    pub rectangle: PdfRect,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -290,6 +302,16 @@ pub enum WorkerRequest {
         document: Uint8Array,
         update: MetadataUpdate,
     },
+    Redact {
+        request_id: String,
+        document: Uint8Array,
+        regions: Vec<RedactionRegion>,
+    },
+    ExtractImages {
+        request_id: String,
+        document: Uint8Array,
+        ranges: Vec<PageRange>,
+    },
     Inspect {
         request_id: String,
         document: Uint8Array,
@@ -312,6 +334,8 @@ impl WorkerRequest {
             | Self::ImagesToPdf { request_id, .. }
             | Self::PageNumbers { request_id, .. }
             | Self::UpdateMetadata { request_id, .. }
+            | Self::Redact { request_id, .. }
+            | Self::ExtractImages { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -331,6 +355,8 @@ impl WorkerRequest {
             Self::ImagesToPdf { .. } => "images_to_pdf",
             Self::PageNumbers { .. } => "page_numbers",
             Self::UpdateMetadata { .. } => "update_metadata",
+            Self::Redact { .. } => "redact",
+            Self::ExtractImages { .. } => "extract_images",
             Self::Inspect { .. } => "inspect",
         }
     }
@@ -346,6 +372,7 @@ pub struct OperationOptions {
     pub images_to_pdf: Option<ImagesToPdfOptions>,
     pub page_numbers: Option<PageNumberOptions>,
     pub metadata: Option<MetadataUpdate>,
+    pub redactions: Vec<RedactionRegion>,
 }
 
 #[derive(Debug)]
@@ -415,7 +442,6 @@ pub async fn read_request(
         buffers.push(Uint8Array::new(&buffer));
     }
     let request_id = uuid::Uuid::new_v4().to_string();
-    let single = |items: Vec<Uint8Array>| items.into_iter().next().ok_or("Fișierul lipsește.");
     match operation {
         Operation::Merge => Ok(WorkerRequest::Merge {
             request_id,
@@ -428,25 +454,39 @@ pub async fn read_request(
                 .images_to_pdf
                 .ok_or("Opțiunile pentru imagini lipsesc.")?,
         }),
+        other => {
+            let document = buffers.into_iter().next().ok_or("Fișierul lipsește.")?;
+            build_single_request(other, request_id, document, options)
+        }
+    }
+}
+
+fn build_single_request(
+    operation: Operation,
+    request_id: String,
+    document: Uint8Array,
+    options: OperationOptions,
+) -> Result<WorkerRequest, String> {
+    match operation {
         Operation::Split => Ok(WorkerRequest::Split {
             request_id,
-            document: single(buffers)?,
+            document,
             ranges: options.ranges,
         }),
         Operation::Rotate => Ok(WorkerRequest::Rotate {
             request_id,
-            document: single(buffers)?,
+            document,
             ranges: options.ranges,
             angle_degrees: options.angle_degrees,
         }),
         Operation::Reorder => Ok(WorkerRequest::Reorder {
             request_id,
-            document: single(buffers)?,
+            document,
             order: options.order,
         }),
         Operation::Crop => Ok(WorkerRequest::Crop {
             request_id,
-            document: single(buffers)?,
+            document,
             ranges: options.ranges,
             rectangle: options
                 .rectangle
@@ -454,7 +494,7 @@ pub async fn read_request(
         }),
         Operation::Watermark => Ok(WorkerRequest::Watermark {
             request_id,
-            document: single(buffers)?,
+            document,
             ranges: options.ranges,
             options: options
                 .watermark
@@ -462,26 +502,31 @@ pub async fn read_request(
         }),
         Operation::ExtractText => Ok(WorkerRequest::ExtractText {
             request_id,
-            document: single(buffers)?,
+            document,
+            ranges: options.ranges,
+        }),
+        Operation::ExtractImages => Ok(WorkerRequest::ExtractImages {
+            request_id,
+            document,
             ranges: options.ranges,
         }),
         Operation::Flatten => Ok(WorkerRequest::Flatten {
             request_id,
-            document: single(buffers)?,
+            document,
         }),
         Operation::Compress => Ok(WorkerRequest::Compress {
             request_id,
-            document: single(buffers)?,
+            document,
             options: options.compress,
         }),
         Operation::DeletePages => Ok(WorkerRequest::DeletePages {
             request_id,
-            document: single(buffers)?,
+            document,
             ranges: options.ranges,
         }),
         Operation::PageNumbers => Ok(WorkerRequest::PageNumbers {
             request_id,
-            document: single(buffers)?,
+            document,
             ranges: options.ranges,
             options: options
                 .page_numbers
@@ -489,14 +534,21 @@ pub async fn read_request(
         }),
         Operation::UpdateMetadata => Ok(WorkerRequest::UpdateMetadata {
             request_id,
-            document: single(buffers)?,
+            document,
             update: options.metadata.ok_or("Metadatele lipsesc.")?,
+        }),
+        Operation::Redact => Ok(WorkerRequest::Redact {
+            request_id,
+            document,
+            regions: options.redactions,
         }),
         Operation::Inspect => Ok(WorkerRequest::Inspect {
             request_id,
-            document: single(buffers)?,
+            document,
         }),
-        Operation::Unknown => Err("Operația nu este suportată.".to_owned()),
+        Operation::Merge | Operation::ImagesToPdf | Operation::Unknown => {
+            Err("Operația nu este suportată.".to_owned())
+        }
     }
 }
 
@@ -698,83 +750,103 @@ impl WorkerRequest {
                 attach_buffer_list(&message, &transfer, "images", images)?;
                 set(&message, "options", &images_options_to_js(options)?.into())?;
             }
-            Self::Split {
-                document, ranges, ..
-            }
-            | Self::ExtractText {
-                document, ranges, ..
-            }
-            | Self::DeletePages {
-                document, ranges, ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                set(&message, "ranges", &ranges_to_js(ranges)?.into())?;
-            }
-            Self::Rotate {
-                document,
-                ranges,
-                angle_degrees,
-                ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                set(&message, "ranges", &ranges_to_js(ranges)?.into())?;
-                set(&message, "angle_degrees", &angle_degrees.into())?;
-            }
-            Self::Reorder {
-                document, order, ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                let values = order.into_iter().map(JsValue::from).collect::<Array>();
-                set(&message, "order", &values.into())?;
-            }
-            Self::Crop {
-                document,
-                ranges,
-                rectangle,
-                ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                set(&message, "ranges", &ranges_to_js(ranges)?.into())?;
-                set(&message, "rectangle", &rectangle_to_js(rectangle)?.into())?;
-            }
-            Self::Watermark {
-                document,
-                ranges,
-                options,
-                ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                set(&message, "ranges", &ranges_to_js(ranges)?.into())?;
-                set(&message, "options", &watermark_to_js(&options)?.into())?;
-            }
-            Self::PageNumbers {
-                document,
-                ranges,
-                options,
-                ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                set(&message, "ranges", &ranges_to_js(ranges)?.into())?;
-                set(&message, "options", &page_numbers_to_js(&options)?.into())?;
-            }
-            Self::UpdateMetadata {
-                document, update, ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                set(&message, "update", &metadata_to_js(&update)?.into())?;
-            }
-            Self::Flatten { document, .. } | Self::Inspect { document, .. } => {
-                attach_document(&message, &transfer, &document)?;
-            }
-            Self::Compress {
-                document, options, ..
-            } => {
-                attach_document(&message, &transfer, &document)?;
-                set(&message, "options", &compress_to_js(options)?.into())?;
-            }
+            other => attach_single_document_request(&message, &transfer, other)?,
         }
 
         Ok((message.into(), transfer))
+    }
+}
+
+fn attach_single_document_request(
+    message: &Object,
+    transfer: &Array,
+    request: WorkerRequest,
+) -> Result<(), String> {
+    match request {
+        WorkerRequest::Split {
+            document, ranges, ..
+        }
+        | WorkerRequest::ExtractText {
+            document, ranges, ..
+        }
+        | WorkerRequest::ExtractImages {
+            document, ranges, ..
+        }
+        | WorkerRequest::DeletePages {
+            document, ranges, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())
+        }
+        WorkerRequest::Rotate {
+            document,
+            ranges,
+            angle_degrees,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())?;
+            set(message, "angle_degrees", &angle_degrees.into())
+        }
+        WorkerRequest::Reorder {
+            document, order, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            let values = order.into_iter().map(JsValue::from).collect::<Array>();
+            set(message, "order", &values.into())
+        }
+        WorkerRequest::Crop {
+            document,
+            ranges,
+            rectangle,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())?;
+            set(message, "rectangle", &rectangle_to_js(rectangle)?.into())
+        }
+        WorkerRequest::Watermark {
+            document,
+            ranges,
+            options,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())?;
+            set(message, "options", &watermark_to_js(&options)?.into())
+        }
+        WorkerRequest::PageNumbers {
+            document,
+            ranges,
+            options,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())?;
+            set(message, "options", &page_numbers_to_js(&options)?.into())
+        }
+        WorkerRequest::UpdateMetadata {
+            document, update, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "update", &metadata_to_js(&update)?.into())
+        }
+        WorkerRequest::Redact {
+            document, regions, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "regions", &redactions_to_js(regions)?.into())
+        }
+        WorkerRequest::Flatten { document, .. } | WorkerRequest::Inspect { document, .. } => {
+            attach_document(message, transfer, &document)
+        }
+        WorkerRequest::Compress {
+            document, options, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "options", &compress_to_js(options)?.into())
+        }
+        WorkerRequest::Merge { .. } | WorkerRequest::ImagesToPdf { .. } => Ok(()),
     }
 }
 
@@ -859,6 +931,21 @@ fn metadata_to_js(update: &MetadataUpdate) -> Result<Object, String> {
     set(&value, "producer", &JsValue::from_str(&update.producer))?;
     set(&value, "clear_xmp", &update.clear_xmp.into())?;
     Ok(value)
+}
+
+fn redactions_to_js(regions: Vec<RedactionRegion>) -> Result<Array, String> {
+    let values = Array::new();
+    for region in regions {
+        let value = Object::new();
+        set(&value, "page", &region.page.into())?;
+        set(
+            &value,
+            "rectangle",
+            &rectangle_to_js(region.rectangle)?.into(),
+        )?;
+        values.push(&value);
+    }
+    Ok(values)
 }
 
 fn ranges_to_js(ranges: Vec<PageRange>) -> Result<Array, String> {
