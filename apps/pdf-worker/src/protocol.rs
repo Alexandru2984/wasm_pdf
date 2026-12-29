@@ -1,4 +1,7 @@
-use pdf_engine::{CompressOptions, DocumentInfo, PageRange, PdfRect, WatermarkOptions};
+use pdf_engine::{
+    CompressOptions, DocumentInfo, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions,
+    PageRange, PdfRect, WatermarkOptions,
+};
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
@@ -68,6 +71,27 @@ pub enum WorkerRequest {
         document: serde_bytes::ByteBuf,
         ranges: Vec<PageRange>,
     },
+    ImagesToPdf {
+        protocol_version: u16,
+        request_id: String,
+        images: Vec<serde_bytes::ByteBuf>,
+        #[serde(default)]
+        options: ImagesToPdfOptions,
+    },
+    PageNumbers {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        ranges: Vec<PageRange>,
+        #[serde(default)]
+        options: PageNumberOptions,
+    },
+    UpdateMetadata {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        update: MetadataUpdate,
+    },
     Inspect {
         protocol_version: u16,
         request_id: String,
@@ -108,6 +132,15 @@ impl WorkerRequest {
             | Self::DeletePages {
                 protocol_version, ..
             }
+            | Self::ImagesToPdf {
+                protocol_version, ..
+            }
+            | Self::PageNumbers {
+                protocol_version, ..
+            }
+            | Self::UpdateMetadata {
+                protocol_version, ..
+            }
             | Self::Inspect {
                 protocol_version, ..
             } => *protocol_version,
@@ -126,6 +159,9 @@ impl WorkerRequest {
             | Self::Flatten { request_id, .. }
             | Self::Compress { request_id, .. }
             | Self::DeletePages { request_id, .. }
+            | Self::ImagesToPdf { request_id, .. }
+            | Self::PageNumbers { request_id, .. }
+            | Self::UpdateMetadata { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -142,6 +178,9 @@ impl WorkerRequest {
             Self::Flatten { .. } => Operation::Flatten,
             Self::Compress { .. } => Operation::Compress,
             Self::DeletePages { .. } => Operation::DeletePages,
+            Self::ImagesToPdf { .. } => Operation::ImagesToPdf,
+            Self::PageNumbers { .. } => Operation::PageNumbers,
+            Self::UpdateMetadata { .. } => Operation::UpdateMetadata,
             Self::Inspect { .. } => Operation::Inspect,
         }
     }
@@ -160,6 +199,9 @@ pub enum Operation {
     Flatten,
     Compress,
     DeletePages,
+    ImagesToPdf,
+    PageNumbers,
+    UpdateMetadata,
     Inspect,
     Unknown,
 }
@@ -177,6 +219,9 @@ impl Operation {
             Self::Flatten => "flatten",
             Self::Compress => "compress",
             Self::DeletePages => "delete-pages",
+            Self::ImagesToPdf => "images-to-pdf",
+            Self::PageNumbers => "page-numbers",
+            Self::UpdateMetadata => "metadata",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }

@@ -219,6 +219,9 @@ enum PdfOperation {
     Watermark,
     Compress,
     DeletePages,
+    ImagesToPdf,
+    PageNumbers,
+    UpdateMetadata,
     PdfA,
     Reorder,
     Redact,
@@ -237,6 +240,9 @@ impl PdfOperation {
             Self::Watermark => "watermark",
             Self::Compress => "compress",
             Self::DeletePages => "delete_pages",
+            Self::ImagesToPdf => "images_to_pdf",
+            Self::PageNumbers => "page_numbers",
+            Self::UpdateMetadata => "update_metadata",
             Self::PdfA => "pdf_a",
             Self::Reorder => "reorder",
             Self::Redact => "redact",
@@ -310,7 +316,14 @@ mod tests {
     #[tokio::test]
     async fn operation_reports_have_bounded_labels() {
         let app = router(AppState::new());
-        for operation in ["merge", "compress", "delete_pages"] {
+        for operation in [
+            "merge",
+            "compress",
+            "delete_pages",
+            "images_to_pdf",
+            "page_numbers",
+            "update_metadata",
+        ] {
             let valid = Request::post("/api/v1/telemetry/pdf-operations")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(format!(

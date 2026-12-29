@@ -3,8 +3,8 @@
 mod protocol;
 
 use pdf_engine::{
-    Error as EngineError, compress, crop, delete_pages, extract_text, flatten, inspect, merge,
-    reorder, rotate, split, watermark,
+    Error as EngineError, compress, crop, delete_pages, extract_text, flatten, images_to_pdf,
+    inspect, merge, page_numbers, reorder, rotate, split, update_metadata, watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -113,6 +113,27 @@ fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> Wor
             document, ranges, ..
         } => delete_pages(&document, &ranges)
             .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        WorkerRequest::ImagesToPdf {
+            images, options, ..
+        } => {
+            let images = images
+                .into_iter()
+                .map(serde_bytes::ByteBuf::into_vec)
+                .collect::<Vec<_>>();
+            images_to_pdf(&images, &options)
+                .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
+        }
+        WorkerRequest::PageNumbers {
+            document,
+            ranges,
+            options,
+            ..
+        } => page_numbers(&document, &ranges, &options)
+            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        WorkerRequest::UpdateMetadata {
+            document, update, ..
+        } => update_metadata(&document, &update)
+            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
         WorkerRequest::Inspect { .. } => unreachable!(),
     };
 
@@ -146,7 +167,10 @@ fn elapsed_ms(started_at: f64) -> u64 {
 mod tests {
     use std::fmt::Write as _;
 
-    use pdf_engine::{CompressOptions, PageRange};
+    use pdf_engine::{
+        CompressOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions, PageRange,
+        WatermarkOptions,
+    };
     use serde_bytes::ByteBuf;
 
     use super::*;
@@ -333,5 +357,108 @@ mod tests {
             delete_all,
             WorkerResponse::Error { ref code, .. } if code == "cannot_delete_all_pages"
         ));
+    }
+
+    #[test]
+    fn executes_images_to_pdf_page_numbers_metadata_and_unicode_watermark() {
+        let png = include_bytes!("../../frontend/static/icon-192.png").to_vec();
+        let img_res = process_request(
+            WorkerRequest::ImagesToPdf {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-img".to_owned(),
+                images: vec![ByteBuf::from(png)],
+                options: ImagesToPdfOptions::default(),
+            },
+            || 5,
+        );
+        let pdf_from_img = match img_res {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::ImagesToPdf);
+                assert_eq!(files[0].name, "images-to-pdf-1.pdf");
+                files.remove(0).bytes
+            }
+            other => panic!("expected images_to_pdf success, got {other:?}"),
+        };
+
+        let numbered = match process_request(
+            WorkerRequest::PageNumbers {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-num".to_owned(),
+                document: ByteBuf::from(pdf_from_img),
+                ranges: Vec::new(),
+                options: PageNumberOptions {
+                    template: "Pagină {page} / {total}".to_owned(),
+                    ..PageNumberOptions::default()
+                },
+            },
+            || 6,
+        ) {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::PageNumbers);
+                assert_eq!(files[0].name, "page-numbers-1.pdf");
+                files.remove(0).bytes
+            }
+            other => panic!("expected page_numbers success, got {other:?}"),
+        };
+
+        let watermarked = match process_request(
+            WorkerRequest::Watermark {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-wm".to_owned(),
+                document: ByteBuf::from(numbered),
+                ranges: Vec::new(),
+                options: WatermarkOptions {
+                    text: "CONFIDENȚIAL".to_owned(),
+                    x: 80.0,
+                    y: 300.0,
+                    font_size: 36.0,
+                    rotation_degrees: 30.0,
+                    opacity: 0.25,
+                },
+            },
+            || 7,
+        ) {
+            WorkerResponse::Success { mut files, .. } => files.remove(0).bytes,
+            other => panic!("expected watermark success, got {other:?}"),
+        };
+
+        let with_meta = match process_request(
+            WorkerRequest::UpdateMetadata {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-meta".to_owned(),
+                document: ByteBuf::from(watermarked),
+                update: MetadataUpdate {
+                    title: Some("Document Ștefan".to_owned()),
+                    keywords: Some("rust, wasm".to_owned()),
+                    clear_xmp: true,
+                    ..MetadataUpdate::default()
+                },
+            },
+            || 4,
+        ) {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::UpdateMetadata);
+                assert_eq!(files[0].name, "metadata-1.pdf");
+                files.remove(0).bytes
+            }
+            other => panic!("expected update_metadata success, got {other:?}"),
+        };
+
+        let info = inspect(&with_meta).expect("final PDF should inspect");
+        assert_eq!(info.page_count, 1);
+        assert_eq!(info.metadata.title.as_deref(), Some("Document Ștefan"));
+        assert_eq!(info.metadata.keywords.as_deref(), Some("rust, wasm"));
     }
 }
