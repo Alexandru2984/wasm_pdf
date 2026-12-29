@@ -93,6 +93,12 @@ pub enum Error {
     #[error("page rendering failed: {reason}")]
     RenderFailed { reason: String },
 
+    #[error("PDF signing failed: {reason}")]
+    InvalidSignature { reason: String },
+
+    #[error("signature verification failed: {reason}")]
+    VerificationFailed { reason: String },
+
     #[error("could not write the output PDF: {0}")]
     WriteFailed(String),
 }
@@ -129,6 +135,8 @@ impl Error {
             Self::TextExtractionFailed { .. } => "text_extraction_failed",
             Self::FlattenFailed { .. } => "flatten_failed",
             Self::RenderFailed { .. } => "render_failed",
+            Self::InvalidSignature { .. } => "invalid_signature",
+            Self::VerificationFailed { .. } => "verification_failed",
             Self::WriteFailed(_) => "write_failed",
         }
     }

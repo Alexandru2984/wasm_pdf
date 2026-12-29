@@ -22,6 +22,7 @@ mod render;
 mod reorder;
 mod rotate;
 mod security;
+mod sign;
 mod split;
 mod ttf_subset;
 mod watermark;
@@ -44,6 +45,10 @@ pub use render::{MAX_RENDER_PAGES, RenderOptions, RenderedPage, render_pages};
 pub use reorder::reorder;
 pub use rotate::rotate;
 pub use security::{EncryptOptions, PdfPermissions, decrypt_pdf, encrypt_pdf};
+pub use sign::{
+    CertificateSummary, SignOptions, SignResult, SignatureVerificationReport, VerifiedSignature,
+    VisibleSignatureStamp, sign_pdf, verify_signatures,
+};
 pub use split::{PageRange, split};
 pub use watermark::{WatermarkOptions, watermark};
 pub use zip_archive::{MAX_ZIP_ENTRIES, ZipFileEntry, create_zip};
