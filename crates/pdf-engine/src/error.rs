@@ -90,6 +90,9 @@ pub enum Error {
     #[error("form flattening failed: {reason}")]
     FlattenFailed { reason: String },
 
+    #[error("page rendering failed: {reason}")]
+    RenderFailed { reason: String },
+
     #[error("could not write the output PDF: {0}")]
     WriteFailed(String),
 }
@@ -125,6 +128,7 @@ impl Error {
             Self::NoExtractableImages => "no_extractable_images",
             Self::TextExtractionFailed { .. } => "text_extraction_failed",
             Self::FlattenFailed { .. } => "flatten_failed",
+            Self::RenderFailed { .. } => "render_failed",
             Self::WriteFailed(_) => "write_failed",
         }
     }
