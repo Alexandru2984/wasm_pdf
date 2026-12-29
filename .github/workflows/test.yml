@@ -114,9 +114,14 @@ jobs:
           /repo/scripts/backup-postgres.sh
           /repo/scripts/deploy-vps.sh
           /repo/scripts/render-nginx-csp.sh
+          /repo/scripts/test-csp-renderer.sh
           /repo/scripts/test-database-security.sh
+          /repo/scripts/test-frontend-smoke.sh
           /repo/scripts/verify-postgres-backup.sh
           /repo/scripts/restore-postgres.sh
+
+      - name: Test NGINX CSP hash renderer
+        run: scripts/test-csp-renderer.sh
 
       - name: Validate atomic deployment bundle
         run: |
@@ -179,6 +184,10 @@ jobs:
           --file docker/${{ matrix.image }}/Dockerfile
           --tag wasm-pdf-${{ matrix.image }}:ci
           .
+
+      - name: Run frontend SEO, CSP and WASM smoke tests
+        if: matrix.image == 'frontend'
+        run: scripts/test-frontend-smoke.sh wasm-pdf-frontend:ci
 
       - name: Scan image for high and critical vulnerabilities
         run: >-

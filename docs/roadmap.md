@@ -20,7 +20,7 @@ Operațiile vor fi adăugate individual în `pdf-engine`, fără dependențe de 
 
 1. font embedded cu subset Unicode pentru watermark;
 2. OCR pentru documente bazate pe imagini;
-3. suport pentru appearance matrices complexe la flatten;
+3. suport pentru appearance matrices complexe la flatten — livrat (ISO 32000-1 §12.5.5);
 4. redact cu eliminarea reală a conținutului, nu doar suprapunere vizuală;
 5. semnare criptografică și validarea lanțului de certificate;
 6. conversie PDF/A cu validare de conformitate.

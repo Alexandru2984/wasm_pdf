@@ -1,10 +1,10 @@
 # PDF Editor · Rust/WASM
 
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
-în browser, într-un Web Worker WebAssembly, iar backend-ul primește numai
-telemetrie operațională. Verticalele livrate implementează Merge, Split, Rotate,
-Reorder, Crop, Watermark, Extract Text și Flatten, de la interfață până la
-motorul PDF și observabilitate.
+în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
+numai telemetrie operațională. Verticalele livrate implementează Merge, Split,
+Compress, Delete Pages, Rotate, Reorder, Crop, Watermark, Extract Text, Flatten
+și Inspect, de la interfață până la motorul PDF și observabilitate.
 
 > Aceasta este fundația noii arhitecturi, nu încă paritatea funcțională 1:1 cu
 > aplicația originală. Starea exactă și următoarele milestone-uri sunt în
@@ -12,12 +12,19 @@ motorul PDF și observabilitate.
 
 ## Ce este funcțional
 
-- UI Yew compilat în WASM, cu selectare, validare și descărcare locală;
-- Merge, Split, Rotate, Reorder, Crop, Watermark, Extract Text și Flatten
-  implementate în Rust cu `lopdf`;
-- procesare într-un Web Worker dedicat, fără blocarea thread-ului UI;
-- transfer de `ArrayBuffer` între UI și worker, fără upload de conținut PDF;
-- protocol worker versionat, cu request ID și erori stabile;
+- UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, inspector live,
+  rute dedicate per instrument (`/merge`, `/split`, `/compress`, etc.) și
+  descărcare locală;
+- Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages,
+  Rotate, Reorder, Crop, Watermark, Extract Text, Flatten (inclusiv appearance
+  matrices complexe) și Inspect implementate în Rust cu `lopdf`;
+- Web Worker WASM persistent și pre-încălzit, cu transfer zero-copy de
+  `ArrayBuffer` între UI și worker, fără copierea documentelor în memoria WASM a
+  interfeței și fără upload de conținut PDF;
+- protocol worker versionat, cu request ID și erori stabile, testat automat;
+- SEO complet: `robots.txt` și `sitemap.xml` generate sigur în NGINX, meta
+  Open Graph / Twitter, date structurate JSON-LD (`WebApplication`, `FAQPage`),
+  `manifest.webmanifest`, favicon SVG și imagine social preview self-hosted;
 - backend Axum cu health checks, request IDs, loguri JSON și OpenMetrics;
 - PostgreSQL 18 cu pool `sqlx`, migrații embedded și readiness dependent de DB;
 - conturi cu parole Argon2id, sesiuni server-side rotative, JWT-uri scurte și
@@ -28,7 +35,9 @@ motorul PDF și observabilitate.
 - NGINX, Prometheus LTS, Loki, Grafana Alloy și dashboard Grafana preconfigurat;
 - imagini multi-stage, procese non-root și containere read-only unde este
   posibil;
-- CI pentru format, Clippy, teste native, ținte WASM, configurații și imagini;
+- CI pentru format, Clippy, teste native (`pdf-engine`, `pdf-worker`,
+  `frontend`, `backend`), ținte WASM, configurații, CSP renderer, smoke tests
+  pe containerul frontend (SEO, CSP, MIME WASM) și scanare imagini;
 - CD către GitHub Container Registry și rollout VPS atomic prin SSH, cu host
   key pinning, backup pre-deploy, health-check și rollback automat;
 - backup-uri PostgreSQL criptate în flux cu `age`, upload R2/S3 și verificare

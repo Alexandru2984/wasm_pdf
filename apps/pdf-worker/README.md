@@ -44,4 +44,17 @@ optional `ranges`. The result is `extract-text.txt` with
 `text/plain;charset=utf-8`; extraction is bounded per decompressed page.
 
 Flatten requests use `operation: "flatten"` and one `document`. AcroForm widget
-appearances become page content while non-widget annotations remain intact.
+appearances (including non-identity `/Matrix` transforms) become page content
+while non-widget annotations remain intact.
+
+Compress requests use `operation: "compress"`, one `document`, and optional
+`options: { strip_metadata: boolean }`. Uncompressed streams are Flate-encoded
+only when it reduces size, unreferenced objects are pruned, and `/Info` plus
+catalog `/Metadata` are removed when requested.
+
+Delete Pages requests use `operation: "delete_pages"`, one `document`, and
+non-empty inclusive `ranges`. At least one page must remain in the document.
+
+Inspect requests use `operation: "inspect"` and one `document`. The worker
+returns `status: "inspected"` with `info` containing PDF version, page count,
+effective page dimensions, AcroForm widget count, and trailer metadata.
