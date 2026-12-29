@@ -1,10 +1,17 @@
 use pdf_engine::{
-    CompressOptions, DocumentInfo, ExtractedImage, ImagesToPdfOptions, MetadataUpdate,
-    PageNumberOptions, PageRange, PdfRect, RedactionRegion, WatermarkOptions,
+    CompressOptions, DocumentInfo, EncryptOptions, ExtractedImage, ImagesToPdfOptions,
+    MetadataUpdate, PageNumberOptions, PageRange, PdfRect, RedactionRegion, RenderOptions,
+    RenderedPage, SignOptions, SignatureVerificationReport, WatermarkOptions,
 };
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
+
+#[derive(Debug, Deserialize)]
+pub struct WorkerZipInput {
+    pub name: String,
+    pub bytes: serde_bytes::ByteBuf,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
@@ -104,6 +111,48 @@ pub enum WorkerRequest {
         document: serde_bytes::ByteBuf,
         ranges: Vec<PageRange>,
     },
+    RenderPages {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        #[serde(default)]
+        ranges: Vec<PageRange>,
+        #[serde(default)]
+        options: RenderOptions,
+    },
+    Encrypt {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        options: EncryptOptions,
+    },
+    Decrypt {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        password: String,
+    },
+    Sign {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        #[serde(default)]
+        options: SignOptions,
+    },
+    VerifySignatures {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        #[serde(default)]
+        trusted_roots_pem: Option<String>,
+    },
+    BundleZip {
+        protocol_version: u16,
+        request_id: String,
+        #[serde(default)]
+        archive_name: Option<String>,
+        files: Vec<WorkerZipInput>,
+    },
     Inspect {
         protocol_version: u16,
         request_id: String,
@@ -159,6 +208,24 @@ impl WorkerRequest {
             | Self::ExtractImages {
                 protocol_version, ..
             }
+            | Self::RenderPages {
+                protocol_version, ..
+            }
+            | Self::Encrypt {
+                protocol_version, ..
+            }
+            | Self::Decrypt {
+                protocol_version, ..
+            }
+            | Self::Sign {
+                protocol_version, ..
+            }
+            | Self::VerifySignatures {
+                protocol_version, ..
+            }
+            | Self::BundleZip {
+                protocol_version, ..
+            }
             | Self::Inspect {
                 protocol_version, ..
             } => *protocol_version,
@@ -182,6 +249,12 @@ impl WorkerRequest {
             | Self::UpdateMetadata { request_id, .. }
             | Self::Redact { request_id, .. }
             | Self::ExtractImages { request_id, .. }
+            | Self::RenderPages { request_id, .. }
+            | Self::Encrypt { request_id, .. }
+            | Self::Decrypt { request_id, .. }
+            | Self::Sign { request_id, .. }
+            | Self::VerifySignatures { request_id, .. }
+            | Self::BundleZip { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -203,6 +276,12 @@ impl WorkerRequest {
             Self::UpdateMetadata { .. } => Operation::UpdateMetadata,
             Self::Redact { .. } => Operation::Redact,
             Self::ExtractImages { .. } => Operation::ExtractImages,
+            Self::RenderPages { .. } => Operation::RenderPages,
+            Self::Encrypt { .. } => Operation::Encrypt,
+            Self::Decrypt { .. } => Operation::Decrypt,
+            Self::Sign { .. } => Operation::Sign,
+            Self::VerifySignatures { .. } => Operation::VerifySignatures,
+            Self::BundleZip { .. } => Operation::BundleZip,
             Self::Inspect { .. } => Operation::Inspect,
         }
     }
@@ -226,6 +305,12 @@ pub enum Operation {
     UpdateMetadata,
     Redact,
     ExtractImages,
+    RenderPages,
+    Encrypt,
+    Decrypt,
+    Sign,
+    VerifySignatures,
+    BundleZip,
     Inspect,
     Unknown,
 }
@@ -248,6 +333,12 @@ impl Operation {
             Self::UpdateMetadata => "metadata",
             Self::Redact => "redacted",
             Self::ExtractImages => "image",
+            Self::RenderPages => "page",
+            Self::Encrypt => "encrypted",
+            Self::Decrypt => "decrypted",
+            Self::Sign => "signed",
+            Self::VerifySignatures => "verify",
+            Self::BundleZip => "archive",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -269,6 +360,13 @@ pub enum WorkerResponse {
         request_id: String,
         operation: Operation,
         info: DocumentInfo,
+        duration_ms: u64,
+    },
+    Verified {
+        protocol_version: u16,
+        request_id: String,
+        operation: Operation,
+        report: SignatureVerificationReport,
         duration_ms: u64,
     },
     Error {
@@ -307,6 +405,20 @@ impl WorkerResponse {
         }
     }
 
+    pub fn verified(
+        request_id: String,
+        report: SignatureVerificationReport,
+        duration_ms: u64,
+    ) -> Self {
+        Self::Verified {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            operation: Operation::VerifySignatures,
+            report,
+            duration_ms,
+        }
+    }
+
     pub fn error(
         request_id: String,
         operation: Operation,
@@ -331,6 +443,12 @@ pub struct WorkerFile {
     pub mime_type: String,
     #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
 }
 
 impl WorkerFile {
@@ -343,6 +461,9 @@ impl WorkerFile {
                 name: format!("{prefix}-{}.pdf", index + 1),
                 mime_type: "application/pdf".to_owned(),
                 bytes,
+                page_number: None,
+                width: None,
+                height: None,
             })
             .collect()
     }
@@ -352,6 +473,9 @@ impl WorkerFile {
             name: "extract-text.txt".to_owned(),
             mime_type: "text/plain;charset=utf-8".to_owned(),
             bytes: text.into_bytes(),
+            page_number: None,
+            width: None,
+            height: None,
         }
     }
 
@@ -362,7 +486,46 @@ impl WorkerFile {
                 name: image.name,
                 mime_type: image.mime_type,
                 bytes: image.bytes,
+                page_number: Some(image.page_number),
+                width: Some(image.width),
+                height: Some(image.height),
             })
             .collect()
+    }
+
+    pub fn rendered_pages(pages: Vec<RenderedPage>) -> Vec<Self> {
+        pages
+            .into_iter()
+            .map(|page| Self {
+                name: page.name,
+                mime_type: "image/png".to_owned(),
+                bytes: page.bytes,
+                page_number: Some(page.page_number),
+                width: Some(page.width),
+                height: Some(page.height),
+            })
+            .collect()
+    }
+
+    pub fn zip_archive(name: String, bytes: Vec<u8>) -> Self {
+        Self {
+            name,
+            mime_type: "application/zip".to_owned(),
+            bytes,
+            page_number: None,
+            width: None,
+            height: None,
+        }
+    }
+
+    pub fn pem_certificate(bytes: Vec<u8>) -> Self {
+        Self {
+            name: "signer-certificate.pem".to_owned(),
+            mime_type: "application/x-pem-file".to_owned(),
+            bytes,
+            page_number: None,
+            width: None,
+            height: None,
+        }
     }
 }

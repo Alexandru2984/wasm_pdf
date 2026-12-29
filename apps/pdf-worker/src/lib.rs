@@ -3,9 +3,10 @@
 mod protocol;
 
 use pdf_engine::{
-    Error as EngineError, compress, crop, delete_pages, extract_images, extract_text, flatten,
-    images_to_pdf, inspect, merge, page_numbers, redact, reorder, rotate, split, update_metadata,
-    watermark,
+    Error as EngineError, ZipFileEntry, compress, create_zip, crop, decrypt_pdf, delete_pages,
+    encrypt_pdf, extract_images, extract_text, flatten, images_to_pdf, inspect, merge,
+    page_numbers, redact, render_pages, reorder, rotate, sign_pdf, split, update_metadata,
+    verify_signatures, watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -64,6 +65,18 @@ fn process_request(request: WorkerRequest, elapsed: impl FnOnce() -> u64) -> Wor
         };
     }
 
+    if let WorkerRequest::VerifySignatures {
+        document,
+        trusted_roots_pem,
+        ..
+    } = request
+    {
+        return match verify_signatures(&document, trusted_roots_pem.as_deref()) {
+            Ok(report) => WorkerResponse::verified(request_id, report, elapsed()),
+            Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
+        };
+    }
+
     match execute_transform(request, operation) {
         Ok(files) => WorkerResponse::success(request_id, operation, files, elapsed()),
         Err(error) => engine_error_response(request_id, operation, &error, elapsed()),
@@ -76,11 +89,7 @@ fn execute_transform(
 ) -> pdf_engine::Result<Vec<WorkerFile>> {
     match request {
         WorkerRequest::Merge { documents, .. } => {
-            let documents = documents
-                .into_iter()
-                .map(serde_bytes::ByteBuf::into_vec)
-                .collect::<Vec<_>>();
-            merge(&documents).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
+            merge(&to_vecs(documents)).map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
         }
         WorkerRequest::Split {
             document, ranges, ..
@@ -126,14 +135,8 @@ fn execute_transform(
             .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
         WorkerRequest::ImagesToPdf {
             images, options, ..
-        } => {
-            let images = images
-                .into_iter()
-                .map(serde_bytes::ByteBuf::into_vec)
-                .collect::<Vec<_>>();
-            images_to_pdf(&images, &options)
-                .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes]))
-        }
+        } => images_to_pdf(&to_vecs(images), &options)
+            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
         WorkerRequest::PageNumbers {
             document,
             ranges,
@@ -151,8 +154,87 @@ fn execute_transform(
         WorkerRequest::ExtractImages {
             document, ranges, ..
         } => extract_images(&document, &ranges).map(WorkerFile::extracted_images),
-        WorkerRequest::Inspect { .. } => unreachable!(),
+        WorkerRequest::RenderPages {
+            document,
+            ranges,
+            options,
+            ..
+        } => render_pages(&document, &ranges, &options).map(WorkerFile::rendered_pages),
+        WorkerRequest::Encrypt {
+            document, options, ..
+        } => encrypt_pdf(&document, &options)
+            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        WorkerRequest::Decrypt {
+            document, password, ..
+        } => decrypt_pdf(&document, &password)
+            .map(|bytes| WorkerFile::pdf_files(operation, vec![bytes])),
+        WorkerRequest::Sign {
+            document, options, ..
+        } => execute_sign(&document, options, operation),
+        WorkerRequest::BundleZip {
+            archive_name,
+            files,
+            ..
+        } => execute_bundle_zip(archive_name.as_deref(), files),
+        WorkerRequest::Inspect { .. } | WorkerRequest::VerifySignatures { .. } => unreachable!(),
     }
+}
+
+fn to_vecs(buffers: Vec<serde_bytes::ByteBuf>) -> Vec<Vec<u8>> {
+    buffers
+        .into_iter()
+        .map(serde_bytes::ByteBuf::into_vec)
+        .collect()
+}
+
+fn execute_sign(
+    document: &[u8],
+    #[allow(unused_mut)] mut options: pdf_engine::SignOptions,
+    operation: Operation,
+) -> pdf_engine::Result<Vec<WorkerFile>> {
+    #[cfg(target_arch = "wasm32")]
+    if options.signing_time_unix.is_none() {
+        #[allow(clippy::cast_possible_truncation)]
+        let unix_secs = (js_sys::Date::now() / 1_000.0).floor() as i64;
+        options.signing_time_unix = Some(unix_secs);
+    }
+    sign_pdf(document, &options).map(|signed| {
+        let mut files = WorkerFile::pdf_files(operation, vec![signed.signed_pdf]);
+        if let Some(cert_pem) = signed.generated_certificate_pem {
+            files.push(WorkerFile::pem_certificate(cert_pem.into_bytes()));
+        }
+        files
+    })
+}
+
+fn execute_bundle_zip(
+    archive_name: Option<&str>,
+    files: Vec<protocol::WorkerZipInput>,
+) -> pdf_engine::Result<Vec<WorkerFile>> {
+    let entries = files
+        .into_iter()
+        .map(|item| ZipFileEntry {
+            name: item.name,
+            bytes: item.bytes.into_vec(),
+        })
+        .collect::<Vec<_>>();
+    let name = archive_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || "pdf-editor-archive.zip".to_owned(),
+            |raw| {
+                if raw
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("zip"))
+                {
+                    raw.to_owned()
+                } else {
+                    format!("{raw}.zip")
+                }
+            },
+        );
+    create_zip(&entries).map(|bytes| vec![WorkerFile::zip_archive(name, bytes)])
 }
 
 fn engine_error_response(
@@ -180,9 +262,10 @@ mod tests {
     use std::fmt::Write as _;
 
     use pdf_engine::{
-        CompressOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions, PageRange, PdfRect,
-        RedactionRegion, WatermarkOptions,
+        CompressOptions, EncryptOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions,
+        PageRange, PdfRect, RedactionRegion, RenderOptions, SignOptions, WatermarkOptions,
     };
+    use protocol::WorkerZipInput;
     use serde_bytes::ByteBuf;
 
     use super::*;
@@ -530,5 +613,177 @@ mod tests {
         };
         let text = extract_text(&redacted, &[]).expect("extract text");
         assert!(!text.contains("TOP_SECRET_KEY"));
+    }
+
+    #[test]
+    fn executes_render_and_zip_over_worker_protocol() {
+        let source = sample_pdf(&["Contract 2026", "Anexa 1"]);
+
+        let rendered_files = match process_request(
+            WorkerRequest::RenderPages {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-render".to_owned(),
+                document: ByteBuf::from(source),
+                ranges: Vec::new(),
+                options: RenderOptions {
+                    dpi: 72.0,
+                    max_dimension_px: Some(240),
+                    transparent_background: false,
+                },
+            },
+            || 10,
+        ) {
+            WorkerResponse::Success {
+                operation, files, ..
+            } => {
+                assert_eq!(operation, Operation::RenderPages);
+                assert_eq!(files.len(), 2);
+                assert_eq!(files[0].page_number, Some(1));
+                assert!(files[0].bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+                files
+            }
+            other => panic!("expected render_pages success, got {other:?}"),
+        };
+
+        let zip_inputs = rendered_files
+            .into_iter()
+            .map(|f| WorkerZipInput {
+                name: f.name,
+                bytes: ByteBuf::from(f.bytes),
+            })
+            .collect();
+        match process_request(
+            WorkerRequest::BundleZip {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-zip".to_owned(),
+                archive_name: Some("pages-bundle".to_owned()),
+                files: zip_inputs,
+            },
+            || 3,
+        ) {
+            WorkerResponse::Success {
+                operation, files, ..
+            } => {
+                assert_eq!(operation, Operation::BundleZip);
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].name, "pages-bundle.zip");
+                assert_eq!(files[0].mime_type, "application/zip");
+                assert!(files[0].bytes.starts_with(b"PK\x03\x04"));
+            }
+            other => panic!("expected bundle_zip success, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn executes_encrypt_and_decrypt_over_worker_protocol() {
+        let source = sample_pdf(&["Contract 2026"]);
+
+        let encrypted = match process_request(
+            WorkerRequest::Encrypt {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-enc".to_owned(),
+                document: ByteBuf::from(source),
+                options: EncryptOptions {
+                    user_password: "parola-tare".to_owned(),
+                    ..EncryptOptions::default()
+                },
+            },
+            || 8,
+        ) {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::Encrypt);
+                files.remove(0).bytes
+            }
+            other => panic!("expected encrypt success, got {other:?}"),
+        };
+
+        assert!(matches!(
+            process_request(
+                WorkerRequest::Decrypt {
+                    protocol_version: PROTOCOL_VERSION,
+                    request_id: "req-bad-pass".to_owned(),
+                    document: ByteBuf::from(encrypted.clone()),
+                    password: "wrong".to_owned(),
+                },
+                || 4,
+            ),
+            WorkerResponse::Error { ref code, .. } if code == "incorrect_password"
+        ));
+
+        match process_request(
+            WorkerRequest::Decrypt {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-dec".to_owned(),
+                document: ByteBuf::from(encrypted),
+                password: "parola-tare".to_owned(),
+            },
+            || 7,
+        ) {
+            WorkerResponse::Success {
+                operation, files, ..
+            } => {
+                assert_eq!(operation, Operation::Decrypt);
+                assert!(!inspect(&files[0].bytes).expect("inspect").encrypted);
+            }
+            other => panic!("expected decrypt success, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn executes_sign_and_verify_over_worker_protocol() {
+        let source = sample_pdf(&["Contract 2026"]);
+        let (signed_pdf, cert_pem) = match process_request(
+            WorkerRequest::Sign {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-sign".to_owned(),
+                document: ByteBuf::from(source),
+                options: SignOptions {
+                    signer_name: "Alexandru".to_owned(),
+                    reason: Some("Aprobare".to_owned()),
+                    signing_time_unix: Some(1_767_000_000),
+                    ..SignOptions::default()
+                },
+            },
+            || 12,
+        ) {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::Sign);
+                assert_eq!(files.len(), 2);
+                assert_eq!(files[0].name, "signed-1.pdf");
+                assert_eq!(files[1].name, "signer-certificate.pem");
+                let pem = String::from_utf8(files.remove(1).bytes).unwrap();
+                let pdf = files.remove(0).bytes;
+                (pdf, pem)
+            }
+            other => panic!("expected sign success, got {other:?}"),
+        };
+
+        match process_request(
+            WorkerRequest::VerifySignatures {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-verify".to_owned(),
+                document: ByteBuf::from(signed_pdf),
+                trusted_roots_pem: Some(cert_pem),
+            },
+            || 9,
+        ) {
+            WorkerResponse::Verified {
+                operation, report, ..
+            } => {
+                assert_eq!(operation, Operation::VerifySignatures);
+                assert_eq!(report.signature_count, 1);
+                assert!(report.all_intact);
+                assert!(report.signatures[0].trusted_by_root);
+            }
+            other => panic!("expected verified response, got {other:?}"),
+        }
     }
 }
