@@ -8,6 +8,7 @@ publish = false
 description = "Target-agnostic PDF operations shared by the browser worker and native tests"
 
 [dependencies]
+flate2.workspace = true
 lopdf.workspace = true
 serde.workspace = true
 thiserror.workspace = true

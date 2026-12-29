@@ -3,10 +3,12 @@ use lopdf::{Dictionary, Document, Object, dictionary};
 use serde::{Deserialize, Serialize};
 
 use crate::page_tree::{materialize_page_attributes, selected_pages};
+use crate::ttf_subset::{embed_subset_font, validate_unicode_text};
 use crate::{Error, PageRange, Result, load_document, save_document, validate_input_size};
 
 const FONT_NAME_PREFIX: &str = "PdfEditorWatermarkFont";
 const STATE_NAME_PREFIX: &str = "PdfEditorWatermarkState";
+const MAX_WATERMARK_CHARS: usize = 256;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct WatermarkOptions {
@@ -20,14 +22,17 @@ pub struct WatermarkOptions {
 
 /// Append a visible text watermark to selected pages.
 ///
-/// The initial standard-font implementation accepts printable ASCII text. The
-/// watermark is part of the page content stream and therefore survives normal
-/// printing and annotation removal.
+/// Pure printable ASCII uses the lightweight standard Helvetica Type1 font.
+/// Any text containing non-ASCII Unicode characters (such as Romanian
+/// diacritics `ă, â, î, ș, ț`, European scripts, Greek, Cyrillic, or symbols)
+/// embeds a dynamically glyph-subsetted TrueType `Type0`/`CIDFontType2` font
+/// with a `ToUnicode` `CMap` so rendering and text extraction remain faithful.
 ///
 /// # Errors
 ///
-/// Returns an error for invalid options/ranges, incompatible page resources,
-/// oversized input, malformed or encrypted PDF, or serialization failure.
+/// Returns an error for invalid options/ranges, unsupported codepoints,
+/// incompatible page resources, oversized input, malformed or encrypted PDF,
+/// or serialization failure.
 pub fn watermark(
     document: &[u8],
     ranges: &[PageRange],
@@ -40,12 +45,20 @@ pub fn watermark(
     let pages = output.get_pages();
     let page_count = u32::try_from(pages.len()).unwrap_or(u32::MAX);
     let selected = selected_pages(ranges, page_count)?;
-    let font_id = output.add_object(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type1",
-        "BaseFont" => "Helvetica",
-        "Encoding" => "WinAnsiEncoding",
-    });
+
+    let (font_id, encoded_text) = if is_printable_ascii(&options.text) {
+        let id = output.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+            "Encoding" => "WinAnsiEncoding",
+        });
+        (id, Object::string_literal(options.text.as_bytes()))
+    } else {
+        let embedded = embed_subset_font(&mut output, [options.text.as_str()])?;
+        (embedded.font_id, embedded.encode_text(&options.text))
+    };
+
     let graphics_state_id = output.add_object(dictionary! {
         "Type" => "ExtGState",
         "ca" => options.opacity,
@@ -107,7 +120,7 @@ pub fn watermark(
                         options.y.into(),
                     ],
                 ),
-                Operation::new("Tj", vec![Object::string_literal(options.text.as_bytes())]),
+                Operation::new("Tj", vec![encoded_text.clone()]),
                 Operation::new("ET", vec![]),
                 Operation::new("Q", vec![]),
             ],
@@ -125,20 +138,20 @@ pub fn watermark(
     save_document(&mut output)
 }
 
+pub(crate) fn is_printable_ascii(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte == b' ' || byte.is_ascii_graphic())
+}
+
 fn validate_options(options: &WatermarkOptions) -> Result<()> {
-    if options.text.is_empty() || options.text.len() > 256 {
+    let char_count = options.text.chars().count();
+    if char_count == 0 || char_count > MAX_WATERMARK_CHARS {
         return Err(Error::InvalidWatermark {
-            reason: "text must contain between 1 and 256 bytes".to_owned(),
+            reason: format!("text must contain between 1 and {MAX_WATERMARK_CHARS} characters"),
         });
     }
-    if !options
-        .text
-        .bytes()
-        .all(|byte| byte == b' ' || byte.is_ascii_graphic())
-    {
-        return Err(Error::InvalidWatermark {
-            reason: "the standard-font watermark accepts printable ASCII only".to_owned(),
-        });
+    if !is_printable_ascii(&options.text) {
+        validate_unicode_text(&options.text)?;
     }
     if !options.x.is_finite()
         || !options.y.is_finite()
@@ -163,7 +176,7 @@ fn validate_options(options: &WatermarkOptions) -> Result<()> {
     Ok(())
 }
 
-fn resolved_dictionary(document: &Document, value: Option<&Object>) -> Dictionary {
+pub(crate) fn resolved_dictionary(document: &Document, value: Option<&Object>) -> Dictionary {
     value
         .and_then(|object| document.dereference(object).ok())
         .and_then(|(_, object)| object.as_dict().ok())
@@ -171,7 +184,7 @@ fn resolved_dictionary(document: &Document, value: Option<&Object>) -> Dictionar
         .unwrap_or_default()
 }
 
-fn unique_name(dictionary: &Dictionary, prefix: &str) -> String {
+pub(crate) fn unique_name(dictionary: &Dictionary, prefix: &str) -> String {
     if !dictionary.has(prefix.as_bytes()) {
         return prefix.to_owned();
     }

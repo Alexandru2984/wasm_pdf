@@ -16,6 +16,7 @@ mod page_tree;
 mod reorder;
 mod rotate;
 mod split;
+mod ttf_subset;
 mod watermark;
 
 pub use compress::{CompressOptions, compress};
