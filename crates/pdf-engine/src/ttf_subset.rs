@@ -184,6 +184,101 @@ pub(crate) fn embed_subset_font<'a>(
     })
 }
 
+/// Embed a WinAnsi-encoded TrueType subset (`FirstChar = 32`, `LastChar = 255`)
+/// backed by the bundled `DejaVuSans` font. Used by PDF/A-2b conversion to
+/// replace unembedded standard Base-14 Type1 fonts without rewriting content streams.
+pub(crate) fn embed_winansi_truetype_dict(document: &mut Document) -> Result<lopdf::Dictionary> {
+    let parsed = TrueTypeFont::parse(embedded_ttf_bytes())?;
+    let mut used_gids = BTreeSet::<u16>::new();
+    used_gids.insert(0);
+
+    let mut widths = Vec::with_capacity(224);
+    for code in 32_u8..=255_u8 {
+        let ch = winansi_to_char(code);
+        let gid = ch.and_then(|c| parsed.glyph_id(c)).unwrap_or(0);
+        used_gids.insert(gid);
+        widths.push(Object::Integer(i64::from(parsed.advance_width_1000(gid))));
+    }
+
+    let subset_bytes = parsed.build_subset(&used_gids)?;
+    let compressed = flate_compress(&subset_bytes)?;
+    let font_file_id = document.add_object(Stream::new(
+        dictionary! {
+            "Length1" => i64::try_from(subset_bytes.len()).unwrap_or(i64::MAX),
+            "Filter" => "FlateDecode",
+        },
+        compressed,
+    ));
+
+    let subset_name = format!("{}+{BASE_FONT_NAME}", subset_tag(&used_gids));
+    let scale = |value: i16| -> i64 {
+        let upem = i64::from(parsed.units_per_em.max(1));
+        (i64::from(value) * 1000) / upem
+    };
+    let descriptor_id = document.add_object(dictionary! {
+        "Type" => "FontDescriptor",
+        "FontName" => subset_name.as_str(),
+        "Flags" => 32,
+        "FontBBox" => vec![
+            scale(parsed.x_min).into(),
+            scale(parsed.y_min).into(),
+            scale(parsed.x_max).into(),
+            scale(parsed.y_max).into(),
+        ],
+        "ItalicAngle" => 0,
+        "Ascent" => scale(parsed.ascent),
+        "Descent" => scale(parsed.descent),
+        "CapHeight" => scale(parsed.ascent),
+        "StemV" => 80,
+        "FontFile2" => font_file_id,
+    });
+
+    Ok(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "TrueType",
+        "BaseFont" => subset_name.as_str(),
+        "FirstChar" => 32_i64,
+        "LastChar" => 255_i64,
+        "Widths" => widths,
+        "FontDescriptor" => descriptor_id,
+        "Encoding" => "WinAnsiEncoding",
+    })
+}
+
+fn winansi_to_char(code: u8) -> Option<char> {
+    match code {
+        0x20..=0x7E | 0xA0..=0xFF => Some(char::from(code)),
+        0x80 => Some('\u{20AC}'),
+        0x82 => Some('\u{201A}'),
+        0x83 => Some('\u{0192}'),
+        0x84 => Some('\u{201E}'),
+        0x85 => Some('\u{2026}'),
+        0x86 => Some('\u{2020}'),
+        0x87 => Some('\u{2021}'),
+        0x88 => Some('\u{02C6}'),
+        0x89 => Some('\u{2030}'),
+        0x8A => Some('\u{0160}'),
+        0x8B => Some('\u{2039}'),
+        0x8C => Some('\u{0152}'),
+        0x8E => Some('\u{017D}'),
+        0x91 => Some('\u{2018}'),
+        0x92 => Some('\u{2019}'),
+        0x93 => Some('\u{201C}'),
+        0x94 => Some('\u{201D}'),
+        0x95 => Some('\u{2022}'),
+        0x96 => Some('\u{2013}'),
+        0x97 => Some('\u{2014}'),
+        0x98 => Some('\u{02DC}'),
+        0x99 => Some('\u{2122}'),
+        0x9A => Some('\u{0161}'),
+        0x9B => Some('\u{203A}'),
+        0x9C => Some('\u{0153}'),
+        0x9E => Some('\u{017E}'),
+        0x9F => Some('\u{0178}'),
+        _ => None,
+    }
+}
+
 fn embedded_ttf_bytes() -> &'static [u8] {
     FONT_DATA.get_or_init(|| {
         let mut decoder = ZlibDecoder::new(EMBEDDED_FONT_ZLIB);

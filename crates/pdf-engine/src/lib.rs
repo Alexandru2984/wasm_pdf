@@ -19,6 +19,7 @@ mod merge;
 mod metadata;
 mod page_numbers;
 mod page_tree;
+mod pdfa;
 mod redact;
 mod render;
 mod reorder;
@@ -44,6 +45,10 @@ pub use inspect::{DocumentInfo, DocumentMetadata, PageInfo, inspect};
 pub use merge::merge;
 pub use metadata::{MetadataUpdate, update_metadata};
 pub use page_numbers::{PageNumberOptions, PageNumberPosition, page_numbers};
+pub use pdfa::{
+    PdfACheckItem, PdfAConvertOptions, PdfAConvertResult, PdfAValidationReport, convert_to_pdfa2b,
+    validate_pdfa2b,
+};
 pub use redact::{RedactionRegion, redact};
 pub use render::{MAX_RENDER_PAGES, RenderOptions, RenderedPage, render_pages};
 pub use reorder::reorder;
