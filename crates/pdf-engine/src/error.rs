@@ -29,6 +29,18 @@ pub enum Error {
     #[error("input PDF at index {input_index} is encrypted; decrypt it before processing")]
     EncryptedPdf { input_index: usize },
 
+    #[error("PDF document is not encrypted")]
+    NotEncrypted,
+
+    #[error("the supplied PDF password is incorrect")]
+    IncorrectPassword,
+
+    #[error("encryption options are invalid: {reason}")]
+    InvalidEncryption { reason: String },
+
+    #[error("ZIP archive request is invalid: {reason}")]
+    InvalidZip { reason: String },
+
     #[error("input PDF at index {input_index} contains no pages")]
     EmptyPdf { input_index: usize },
 
@@ -94,6 +106,10 @@ impl Error {
             Self::InputTooLarge { .. } => "input_too_large",
             Self::InvalidPdf { .. } => "invalid_pdf",
             Self::EncryptedPdf { .. } => "encrypted_pdf",
+            Self::NotEncrypted => "not_encrypted",
+            Self::IncorrectPassword => "incorrect_password",
+            Self::InvalidEncryption { .. } => "invalid_encryption",
+            Self::InvalidZip { .. } => "invalid_zip",
             Self::EmptyPdf { .. } => "empty_pdf",
             Self::NoPageRanges => "no_page_ranges",
             Self::CannotDeleteAllPages => "cannot_delete_all_pages",

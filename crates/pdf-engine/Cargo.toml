@@ -9,6 +9,7 @@ description = "Target-agnostic PDF operations shared by the browser worker and n
 
 [dependencies]
 flate2.workspace = true
+getrandom = { workspace = true, features = ["wasm_js"] }
 lopdf.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -237,7 +237,7 @@ fn stream_filters(document: &Document, dict: &Dictionary) -> Vec<Vec<u8>> {
     }
 }
 
-fn encode_png(
+pub(crate) fn encode_png(
     width: u32,
     height: u32,
     channels: usize,
@@ -306,7 +306,7 @@ fn write_png_chunk(out: &mut Vec<u8>, tag: [u8; 4], data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
+pub(crate) fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
     for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {

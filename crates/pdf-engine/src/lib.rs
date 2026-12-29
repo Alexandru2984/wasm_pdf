@@ -20,9 +20,11 @@ mod page_tree;
 mod redact;
 mod reorder;
 mod rotate;
+mod security;
 mod split;
 mod ttf_subset;
 mod watermark;
+mod zip_archive;
 
 pub use compress::{CompressOptions, compress};
 pub use crop::{PdfRect, crop};
@@ -39,8 +41,10 @@ pub use page_numbers::{PageNumberOptions, PageNumberPosition, page_numbers};
 pub use redact::{RedactionRegion, redact};
 pub use reorder::reorder;
 pub use rotate::rotate;
+pub use security::{EncryptOptions, PdfPermissions, decrypt_pdf, encrypt_pdf};
 pub use split::{PageRange, split};
 pub use watermark::{WatermarkOptions, watermark};
+pub use zip_archive::{MAX_ZIP_ENTRIES, ZipFileEntry, create_zip};
 
 /// Engine version exposed to all execution targets.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -74,7 +78,7 @@ fn load_document(bytes: &[u8], input_index: usize) -> Result<lopdf::Document> {
         reason: source.to_string(),
     })?;
 
-    if document.is_encrypted() {
+    if document.is_encrypted() || document.was_encrypted() {
         return Err(Error::EncryptedPdf { input_index });
     }
 

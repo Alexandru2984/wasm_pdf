@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::crop::object_rectangle;
 use crate::page_tree::materialize_page_attributes;
-use crate::{Error, PdfRect, Result, load_document, validate_input_size};
+use crate::{Error, PdfRect, Result, validate_input_size};
 
 const MAX_METADATA_VALUE_CHARS: usize = 512;
 
@@ -13,6 +13,8 @@ pub struct DocumentInfo {
     pub pdf_version: String,
     pub page_count: u32,
     pub file_size_bytes: usize,
+    #[serde(default)]
+    pub encrypted: bool,
     pub has_acroform: bool,
     pub widget_count: usize,
     pub pages: Vec<PageInfo>,
@@ -49,8 +51,27 @@ pub struct DocumentMetadata {
 /// invalid page dictionaries.
 pub fn inspect(document: &[u8]) -> Result<DocumentInfo> {
     validate_input_size([document])?;
-    let source = load_document(document, 0)?;
+    let source = lopdf::Document::load_mem(document).map_err(|source| Error::InvalidPdf {
+        input_index: 0,
+        reason: source.to_string(),
+    })?;
+    let encrypted = source.is_encrypted() || source.was_encrypted();
+    if source.is_encrypted() {
+        return Ok(DocumentInfo {
+            pdf_version: source.version.clone(),
+            page_count: 0,
+            file_size_bytes: document.len(),
+            encrypted: true,
+            has_acroform: false,
+            widget_count: 0,
+            pages: Vec::new(),
+            metadata: DocumentMetadata::default(),
+        });
+    }
     let pages_map = source.get_pages();
+    if pages_map.is_empty() {
+        return Err(Error::EmptyPdf { input_index: 0 });
+    }
     let page_count = u32::try_from(pages_map.len()).unwrap_or(u32::MAX);
     let has_acroform = source
         .catalog()
@@ -106,6 +127,7 @@ pub fn inspect(document: &[u8]) -> Result<DocumentInfo> {
         pdf_version: source.version.clone(),
         page_count,
         file_size_bytes: document.len(),
+        encrypted,
         has_acroform,
         widget_count,
         pages,
