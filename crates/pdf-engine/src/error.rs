@@ -108,6 +108,15 @@ pub enum Error {
     #[error("PDF/A conversion or validation failed: {reason}")]
     PdfAError { reason: String },
 
+    #[error("PDF visual comparison failed: {reason}")]
+    CompareFailed { reason: String },
+
+    #[error("N-Up layout request is invalid: {reason}")]
+    InvalidNup { reason: String },
+
+    #[error("bookmark outline request is invalid: {reason}")]
+    InvalidBookmark { reason: String },
+
     #[error("could not write the output PDF: {0}")]
     WriteFailed(String),
 }
@@ -149,6 +158,9 @@ impl Error {
             Self::InvalidAnnotation { .. } => "invalid_annotation",
             Self::FormError { .. } => "form_error",
             Self::PdfAError { .. } => "pdf_a_error",
+            Self::CompareFailed { .. } => "compare_failed",
+            Self::InvalidNup { .. } => "invalid_nup",
+            Self::InvalidBookmark { .. } => "invalid_bookmark",
             Self::WriteFailed(_) => "write_failed",
         }
     }

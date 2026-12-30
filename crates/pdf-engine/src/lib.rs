@@ -5,6 +5,8 @@
 //! the exact same code is compiled into the browser worker.
 
 mod annotate;
+mod bookmarks;
+mod compare;
 mod compress;
 mod crop;
 mod delete_pages;
@@ -17,6 +19,7 @@ mod images_to_pdf;
 mod inspect;
 mod merge;
 mod metadata;
+mod nup;
 mod page_numbers;
 mod page_tree;
 mod pdfa;
@@ -32,6 +35,11 @@ mod watermark;
 mod zip_archive;
 
 pub use annotate::{AnnotationItem, MAX_ANNOTATIONS, annotate};
+pub use bookmarks::{BookmarkEntry, set_bookmarks};
+pub use compare::{
+    CompareOptions, ComparePageImage, ComparePageSummary, CompareReport, CompareResult,
+    MAX_COMPARE_PAGES, compare_pdfs,
+};
 pub use compress::{CompressOptions, compress};
 pub use crop::{PdfRect, crop};
 pub use delete_pages::delete_pages;
@@ -44,6 +52,7 @@ pub use images_to_pdf::{ImagePageSize, ImagesToPdfOptions, MAX_IMAGES, images_to
 pub use inspect::{DocumentInfo, DocumentMetadata, PageInfo, inspect};
 pub use merge::merge;
 pub use metadata::{MetadataUpdate, update_metadata};
+pub use nup::{NupOptions, nup};
 pub use page_numbers::{PageNumberOptions, PageNumberPosition, page_numbers};
 pub use pdfa::{
     PdfACheckItem, PdfAConvertOptions, PdfAConvertResult, PdfAValidationReport, convert_to_pdfa2b,
