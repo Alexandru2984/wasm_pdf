@@ -117,6 +117,7 @@ jobs:
           /repo/scripts/test-csp-renderer.sh
           /repo/scripts/test-database-security.sh
           /repo/scripts/test-frontend-smoke.sh
+          /repo/scripts/test-browser-e2e.sh
           /repo/scripts/verify-postgres-backup.sh
           /repo/scripts/restore-postgres.sh
 
@@ -188,6 +189,17 @@ jobs:
       - name: Run frontend SEO, CSP and WASM smoke tests
         if: matrix.image == 'frontend'
         run: scripts/test-frontend-smoke.sh wasm-pdf-frontend:ci
+
+      - name: Build backend for browser E2E
+        if: matrix.image == 'frontend'
+        run: docker build --file docker/backend/Dockerfile --tag wasm-pdf-backend:ci .
+
+      - name: Run browser PDF, WebAuthn and authorization E2E
+        if: matrix.image == 'frontend'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qpdf poppler-utils
+          scripts/test-browser-e2e.sh wasm-pdf-frontend:ci wasm-pdf-backend:ci
 
       - name: Scan image for high and critical vulnerabilities
         run: >-

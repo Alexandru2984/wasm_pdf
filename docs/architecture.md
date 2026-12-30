@@ -60,7 +60,8 @@ Password authentication, rotating database sessions and short-lived JWTs are
 delivered and documented in [authentication.md](authentication.md).
 WebAuthn/passkeys, backup codes and their browser management UI are delivered,
 as are email verification, password recovery and the durable SMTP outbox.
-Virtual-authenticator browser E2E is still tracked separately. Webhooks,
+Browser E2E runs against the frontend, backend and an isolated PostgreSQL
+instance using Chrome’s virtual WebAuthn authenticator. Webhooks,
 AI/RAG and R2/S3 are
 separate production features;
 they must not be advertised as complete until their threat models and

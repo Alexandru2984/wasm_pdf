@@ -131,9 +131,15 @@ prin HTTPS. Valorile din Compose sunt numai pentru dezvoltare.
 | `SMTP_FROM_ADDRESS` | `no-reply@localhost` | adresă validă și verificată la provider |
 | `SMTP_FROM_NAME` | `PDF Editor` | nume nevid |
 
-## Funcționalități rămase
+## Teste browser și autorizare
 
 UI-ul browser pentru autentificare, sesiuni, profil, email, recuperare și ciclul
-complet passkey/MFA este livrat. Testele browser pentru ceremonia WebAuthn vor
-folosi un authenticator virtual; testele API verifică între timp origin/RP,
-persistența server-side și expirarea challenge-ului.
+complet passkey/MFA este livrat. `scripts/test-browser-e2e.sh` folosește un
+authenticator virtual Chrome și instanțe temporare de frontend, backend și
+PostgreSQL. Verifică înregistrarea și autentificarea reală WebAuthn, respingerea
+ceremoniilor folosite sau asociate cu alt cont/sesiune, origin invalid, protecția
+CSRF, cookie-urile, consumul concurent al codurilor de backup, rotația și
+revocarea sesiunilor, schimbarea parolei, ștergerea contului și rate limiting.
+Fixture-ul de identitate dezactivează livrarea email, folosește secrete generate
+local și rolul PostgreSQL cu privilegii limitate. Comenzile de rulare sunt în
+[README](../README.md); suita este parte din workflow-ul CI `Test`.
