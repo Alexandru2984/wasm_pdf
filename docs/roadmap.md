@@ -23,7 +23,13 @@ Operațiile vor fi adăugate individual în `pdf-engine`, fără dependențe de 
 3. suport pentru appearance matrices complexe la flatten — livrat (ISO 32000-1 §12.5.5);
 4. redact cu eliminarea reală a conținutului, nu doar suprapunere vizuală — livrat (elimină operatorii de text, XObject-urile Image/Form și adnotările care intersectează zonele selectate, desenează bare opace și curăță obiectele orfane; ștergerea parțială la nivel de pixel într-o imagine raster necesită un engine de rasterizare);
 5. semnare criptografică și validarea lanțului de certificate — livrat (PKCS#7 detached `adbe.pkcs7.detached` cu ECDSA P-256 și RSA-SHA256, update incremental cu `/ByteRange`, ștampilă vizuală Unicode opțională și verificare criptografică + validare lanț X.509 față de CA rădăcină furnizată; timestamping TSA RFC 3161 și revocare OCSP/CRL necesită integrare externă opțională);
-6. conversie PDF/A cu validare de conformitate.
+6. conversie PDF/A cu validare de conformitate — livrat (ISO 19005-2 PDF/A-2b: profil ICC sRGB `GTS_PDFA1`, XMP necomprimat sincronizat cu `/Info`, substituire TrueType embedded pentru fonturile standard Base-14 neîncorporate, re-compresie LZW → Flate, eliminare JavaScript/acțiuni automate și validator determinist cu 10 reguli; fonturile custom neîncorporate sunt semnalate onest ca neconforme, iar veraPDF rămâne referința pentru audituri formale).
+
+În plus față de punctele M1 de mai sus, motorul și interfața includ acum și
+adnotare vectorială (text Unicode, highlight `/BM /Multiply`, dreptunghi și
+desen/semnătură la mână liberă), inspectare și completare interactivă de
+formulare AcroForm (cu regenerare `/AP /N` Unicode și flatten opțional),
+randare CPU în Rust pur (`hayro`) și previzualizare live a PDF-ului rezultat.
 
 Fiecare operație necesită corpus de documente, teste pentru obiecte indirecte,
 pagini moștenite, fonturi, imagini, formulare, documente corupte și limite de

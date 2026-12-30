@@ -6,7 +6,7 @@
     <title>PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser</title>
     <meta
       name="description"
-      content="Editor PDF performant în Rust și WebAssembly: 20 de instrumente locale — Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark, Redact, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten."
+      content="Editor PDF performant în Rust și WebAssembly: 23 de instrumente locale — Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark, Adnotează, Formulare AcroForm, PDF/A-2b, Redact, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten."
     />
     <meta
       name="robots"
@@ -24,7 +24,7 @@
     />
     <meta
       property="og:description"
-      content="20 de operații PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text/Images, Redact real, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten. Zero upload."
+      content="23 de operații PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Formulare AcroForm, PDF/A-2b, Extract Text/Images, Redact real, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten. Zero upload."
     />
     <meta property="og:image" content="/og-image.png" />
     <meta property="og:image:type" content="image/png" />
@@ -42,7 +42,7 @@
     />
     <meta
       name="twitter:description"
-      content="20 de operații PDF locale în browser cu Rust și WebAssembly: randare reală hayro, Merge, Split, Compress, Imagini ↔ PDF, Watermark, Redact, AES-256, Semnare PKCS#7, Verificare X.509, Flatten și export ZIP."
+      content="23 de operații PDF locale în browser cu Rust și WebAssembly: randare reală hayro, previzualizare rezultat, Merge, Split, Compress, Imagini ↔ PDF, Watermark, Adnotare, Formulare AcroForm, PDF/A-2b, Redact, AES-256, Semnare PKCS#7, Verificare X.509, Flatten și export ZIP."
     />
     <meta name="twitter:image" content="/og-image.png" />
     <meta
@@ -90,6 +90,8 @@
               "Reorder PDF vizual (permutare completă a paginilor)",
               "Crop PDF cu previzualizare CropBox în puncte PDF",
               "Watermark Unicode (inclusiv diacritice românești) cu font TrueType subset embedded",
+              "Adnotare vectorială PDF (text Unicode, highlight transparent, dreptunghi și desen/semnătură la mână liberă)",
+              "Completare formulare interactive AcroForm (text, checkbox, select, regenerare aparență Unicode + flatten opțional)",
               "Extract Text în format UTF-8",
               "Extract Images (JPEG fără recodare și PNG cu canal alpha SMask)",
               "PDF → Imagini PNG (randare locală în Rust pur până la 300 DPI + export ZIP)",
@@ -98,6 +100,7 @@
               "Deblochează PDF protejat cu parolă (RC4, AES-128, AES-256)",
               "Semnare digitală PKCS#7 detached (ECDSA P-256 și RSA, update incremental și ștampilă vizuală Unicode)",
               "Verificare semnături digitale /ByteRange și lanț de certificate X.509",
+              "Conversie și validare ISO 19005-2 PDF/A-2b (profil ICC sRGB GTS_PDFA1, XMP sincronizat, substituire Base-14 și 10 reguli de verificare)",
               "Flatten pentru formulare AcroForm"
             ]
           },
@@ -117,7 +120,7 @@
                 "name": "Ce operații PDF sunt suportate momentan?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "20 de operații: Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, PDF → Imagini PNG (hayro), Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Extract Text UTF-8, Extract Images (JPEG/PNG), Redact real de conținut, Protejează AES-256, Deblochează, Semnare PKCS#7 (ECDSA/RSA), Verificare semnături X.509 și Flatten AcroForm — plus arhivare ZIP."
+                  "text": "23 de operații: Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, PDF → Imagini PNG (hayro), Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, Extract Text UTF-8, Extract Images (JPEG/PNG), Redact real de conținut, Protejează AES-256, Deblochează, Semnare PKCS#7 (ECDSA/RSA), Verificare semnături X.509, PDF/A-2b (ISO 19005-2 + validare) și Flatten AcroForm — plus previzualizare rezultat și arhivare ZIP."
                 }
               },
               {
@@ -227,6 +230,8 @@
         <a class="tool-tab" href="/reorder">Reorder</a>
         <a class="tool-tab" href="/crop">Crop</a>
         <a class="tool-tab" href="/watermark">Watermark</a>
+        <a class="tool-tab" href="/annotate">Adnotează</a>
+        <a class="tool-tab" href="/fill-form">Formulare</a>
         <a class="tool-tab" href="/extract-text">Extract Text</a>
         <a class="tool-tab" href="/extract-images">Extrage imagini</a>
         <a class="tool-tab" href="/pdf-to-images">PDF → PNG</a>
@@ -235,6 +240,7 @@
         <a class="tool-tab" href="/decrypt">Deblochează</a>
         <a class="tool-tab" href="/sign">Semnează</a>
         <a class="tool-tab" href="/verify">Verifică</a>
+        <a class="tool-tab" href="/pdf-a">PDF/A-2b</a>
         <a class="tool-tab" href="/flatten">Flatten</a>
       </nav>
       <noscript>
@@ -246,12 +252,14 @@
       <section class="seo-section" aria-labelledby="static-about-heading">
         <h2 id="static-about-heading">Editor PDF local-first în Rust și WebAssembly</h2>
         <p class="lede">
-          20 de instrumente PDF locale în browser: unește, separă, comprimă,
+          23 de instrumente PDF locale în browser: unește, separă, comprimă,
           șterge pagini, convertește imagini JPG/PNG în PDF și PDF în PNG,
           numerotează, editează metadate, rotește, reordonează, decupează,
-          aplică watermark Unicode, extrage text și imagini, redactează
-          conținut sensibil, criptează AES-256, deblochează, semnează PKCS#7,
-          verifică semnături X.509 și fixează formulare AcroForm fără upload.
+          aplică watermark Unicode, adnotează vizual (text, highlight,
+          dreptunghi, desen), completează formulare AcroForm, convertește și
+          validează PDF/A-2b, extrage text și imagini, redactează conținut
+          sensibil, criptează AES-256, deblochează, semnează PKCS#7, verifică
+          semnături X.509 și fixează formulare AcroForm fără upload.
         </p>
       </section>
     </main>

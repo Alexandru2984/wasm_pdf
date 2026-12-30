@@ -2,13 +2,14 @@
 
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
-numai telemetrie operațională. Verticalele livrate implementează 20 de
+numai telemetrie operațională. Verticalele livrate implementează 23 de
 instrumente PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, PDF →
 Imagini PNG, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode,
-Extract Text, Extract Images, Redact real, Protejează AES-256, Deblochează,
-Semnare PKCS#7, Verificare semnături X.509, Flatten) plus Inspect live,
-randare vizuală `hayro` și arhivare ZIP, de la interfață până la motorul PDF și
-observabilitate.
+Adnotează vectorial, Completează formulare AcroForm, Conversie/Validare
+PDF/A-2b, Extract Text, Extract Images, Redact real, Protejează AES-256,
+Deblochează, Semnare PKCS#7, Verificare semnături X.509, Flatten) plus Inspect
+live, randare vizuală `hayro`, previzualizare PDF rezultat și arhivare ZIP, de
+la interfață până la motorul PDF și observabilitate.
 
 > Aceasta este fundația noii arhitecturi, nu încă paritatea funcțională 1:1 cu
 > aplicația originală. Starea exactă și următoarele milestone-uri sunt în
@@ -19,21 +20,28 @@ observabilitate.
 - UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, thumbnail-uri și
   previzualizări reale de pagină randate cu `hayro` (compatibile CSP
   `style-src 'self'`), overlay-uri interactive drag-to-draw pentru CropBox,
-  Watermark, Redact și ștampilă de semnătură, înlănțuire directă în memorie a
-  rezultatului (output chaining cu un click), arhivare `.zip` 1-click,
-  inspector live cu detectare automată a PDF-urilor criptate și rute dedicate
-  pentru toate cele 20 de instrumente;
+  Watermark, Redact, ștampilă de semnătură și adnotare vectorială (text,
+  highlight, dreptunghi, desen/semnătură la mână liberă), inspector și formular
+  interactiv AcroForm, previzualizare live pagină cu pagină a PDF-ului rezultat
+  înainte de descărcare, înlănțuire directă în memorie a rezultatului (output
+  chaining cu un click), arhivare `.zip` 1-click, inspector live cu detectare
+  automată a PDF-urilor criptate și rute dedicate pentru toate cele 23 de
+  instrumente;
 - Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages,
   Imagini JPEG/PNG → PDF (fără recodare JPEG și cu `/SMask` pentru PNG RGBA),
   PDF → Imagini PNG (randare CPU în Rust pur `hayro` până la 300 DPI), Page
   Numbers Unicode, Metadata Editor UTF-16BE, Rotate, Reorder, Crop, Watermark
-  Unicode cu font TrueType subset embedded, Extract Text, Extract Images (JPEG
-  lossless + PNG cu `/SMask`), Redact real cu eliminarea operatorilor de
-  text/imagini/adnotări, criptare AES-256 (ISO 32000-2 V5/R6), decriptare
-  RC4/AES-128/AES-256, semnare PKCS#7 detached (ECDSA P-256 și RSA, update
-  incremental + ștampilă vizuală Unicode), verificare semnături + lanț X.509,
-  arhivare PKZIP, Flatten (inclusiv appearance matrices complexe) și Inspect
-  implementate în Rust;
+  Unicode cu font TrueType subset embedded, Adnotare vectorială (text Unicode,
+  highlight `/BM /Multiply`, dreptunghi, freehand), Inspect & Fill AcroForm
+  (text, checkbox, choice, regenerare `/AP /N` Unicode + flatten opțional),
+  Conversie și validare ISO 19005-2 PDF/A-2b (sRGB ICC `GTS_PDFA1`, XMP
+  sincronizat, substituire Base-14, LZW → Flate, eliminare JS/acțiuni active),
+  Extract Text, Extract Images (JPEG lossless + PNG cu `/SMask`), Redact real
+  cu eliminarea operatorilor de text/imagini/adnotări, criptare AES-256
+  (ISO 32000-2 V5/R6), decriptare RC4/AES-128/AES-256, semnare PKCS#7 detached
+  (ECDSA P-256 și RSA, update incremental + ștampilă vizuală Unicode),
+  verificare semnături + lanț X.509, arhivare PKZIP, Flatten (inclusiv
+  appearance matrices complexe) și Inspect implementate în Rust;
 - Web Worker WASM persistent și pre-încălzit, cu transfer zero-copy de
   `ArrayBuffer` între UI și worker, fără copierea documentelor în memoria WASM a
   interfeței și fără upload de conținut PDF;
@@ -242,6 +250,16 @@ integritatea criptografică, acoperirea documentului și lanțul X.509 față de
 certificatele CA rădăcină furnizate opțional.
 Bundle ZIP împachetează local până la 512 fișiere rezultate într-o arhivă
 PKZIP standard.
+Annotate aplică până la 512 adnotări vectoriale per cerere (text Unicode cu
+subset TrueType, highlight transparent `/BM /Multiply`, dreptunghi și traseu
+freehand).
+Inspect Forms și Fill Form citesc câmpurile AcroForm (text, checkbox, choice),
+actualizează valorile, regenerează appearance stream-urile `/AP /N` cu suport
+Unicode și pot aplica flatten opțional.
+PDF/A-2b (`pdf_a` și `validate_pdf_a`) aplică transformări ISO 19005-2
+(profil ICC sRGB `GTS_PDFA1`, XMP necomprimat sincronizat, substituire TrueType
+pentru fonturi Base-14, LZW → Flate, eliminare JS/acțiuni automate) și rulează
+10 verificări deterministe de conformitate.
 Flatten materializează appearance stream-urile câmpurilor `Widget`, elimină
 `AcroForm` și păstrează adnotările non-formular; un widget fără aparență este
 refuzat pentru a evita pierderea vizuală tăcută.
@@ -352,6 +370,11 @@ imaginilor rămâne intenționat rezultatul final al pipeline-ului.
   față de certificatele CA rădăcină furnizate explicit; certificatele
   auto-semnate sunt marcate explicit ca atare (fără pretenție de validare
   eIDAS QTSP sau TSA extern).
+- Conversia și validarea PDF/A-2b acoperă structura ISO 19005-2 (header binar,
+  OutputIntent sRGB, XMP sincronizat, substituire Base-14, eliminare JS/LZW);
+  fonturile custom neîncorporate din PDF-urile externe sunt semnalate onest ca
+  neconforme, iar veraPDF rămâne instrumentul de referință pentru audituri
+  legale/instituționale formale.
 - TLS este obligatoriu înainte de expunerea publică; autentificarea prin
   parolă/sesiune/JWT, passkeys, backup codes și rate limiting-ul distribuit sunt
   livrate în backend și UI. Verificarea emailului și recuperarea parolei sunt

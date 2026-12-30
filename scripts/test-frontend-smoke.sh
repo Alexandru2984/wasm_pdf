@@ -122,11 +122,11 @@ types = {item.get("@type") for item in graph}
 assert {"WebApplication", "FAQPage"}.issubset(types), f"unexpected JSON-LD types: {types}"
 webapp = next(item for item in graph if item.get("@type") == "WebApplication")
 features = webapp.get("featureList", [])
-assert len(features) == 20, f"expected 20 JSON-LD features, got {len(features)}"
+assert len(features) == 23, f"expected 23 JSON-LD features, got {len(features)}"
 PY
 
 # 4. Verify all clean tool routes return 200 HTML.
-for route in /merge /split /compress /delete-pages /images-to-pdf /page-numbers /metadata /rotate /reorder /crop /watermark /extract-text /extract-images /pdf-to-images /redact /encrypt /decrypt /sign /verify /flatten; do
+for route in /merge /split /compress /delete-pages /images-to-pdf /page-numbers /metadata /rotate /reorder /crop /watermark /extract-text /extract-images /pdf-to-images /redact /encrypt /decrypt /sign /verify /annotate /fill-form /pdf-a /flatten; do
   status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$base_url$route")
   [[ $status == "200" ]] || fail "route $route returned HTTP $status"
 done
@@ -187,6 +187,9 @@ expected = {
     "https://pdf.example.com/decrypt",
     "https://pdf.example.com/sign",
     "https://pdf.example.com/verify",
+    "https://pdf.example.com/annotate",
+    "https://pdf.example.com/fill-form",
+    "https://pdf.example.com/pdf-a",
     "https://pdf.example.com/flatten",
 }
 missing = expected - locs

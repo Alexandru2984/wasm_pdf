@@ -111,3 +111,30 @@ Bundle ZIP requests use `operation: "bundle_zip"`, optional `archive_name`, and
 `files: [{ name, bytes }]`. Packages up to 512 files into a standard PKZIP
 archive (`application/zip`) using STORE for pre-compressed media and DEFLATE
 when beneficial.
+
+Annotate requests use `operation: "annotate"`, one `document`, and a non-empty
+`annotations` array (up to 512 items) with `kind: "text" | "highlight" | "rectangle" | "freehand"`.
+Text annotations automatically embed a subsetted Unicode TrueType font when
+needed; highlights apply an `/ExtGState` with `/BM /Multiply` so underlying text
+remains readable.
+
+Inspect Forms requests use `operation: "inspect_forms"` and one `document`.
+Returns `status: "forms_inspected"` with a `fields` list describing each
+AcroForm field (`name`, `field_type`, `value`, `tooltip`, `options`,
+`page_number`, `read_only`, `multiline`).
+
+Fill Form requests use `operation: "fill_form"`, one `document`, and
+`options: { values, flatten }`. Updates text, checkbox, and choice fields,
+regenerates crisp Unicode `/AP /N` widget appearance streams (clearing
+`NeedAppearances`), and optionally flattens widgets into page content.
+
+PDF/A-2b conversion requests use `operation: "pdf_a"`, one `document`, and
+optional `options: { title, author }`. Returns `status: "pdf_a_converted"` with
+`files` containing the converted PDF and a `report` (`PdfAValidationReport`)
+covering 10 ISO 19005-2 compliance checks (sRGB ICC `GTS_PDFA1`, uncompressed
+synced XMP, Base-14 TrueType substitution, no encryption, no JS/active actions,
+no LZW, explicit reporting of unembedded non-Base-14 fonts).
+
+Validate PDF/A-2b requests use `operation: "validate_pdf_a"` and one `document`,
+returning `status: "pdf_a_validated"` with a `PdfAValidationReport` without
+modifying the file.
