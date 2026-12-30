@@ -8,7 +8,9 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, PointerEvent};
 use yew::prelude::*;
 
-use crate::worker::{PageInfo, PageRange, PdfRect, RedactionRegion, WatermarkOptions};
+use crate::worker::{
+    AnnotationItem, PageInfo, PageRange, PdfRect, RedactionRegion, WatermarkOptions,
+};
 
 const MAX_RENDERED_CARDS: usize = 120;
 
@@ -669,6 +671,341 @@ pub fn sign_preview(props: &SignPreviewProps) -> Html {
             </svg>
         </div>
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnnotateToolMode {
+    Text,
+    Highlight,
+    Rectangle,
+    Freehand,
+}
+
+#[derive(Properties, PartialEq)]
+pub struct AnnotateCanvasProps {
+    pub page_number: u32,
+    pub media_box: PdfRect,
+    pub mode: AnnotateToolMode,
+    pub text_value: String,
+    pub font_size: f32,
+    pub stroke_width: f32,
+    pub color_rgb: [f32; 3],
+    pub annotations: Vec<AnnotationItem>,
+    pub preview_image: Option<String>,
+    pub disabled: bool,
+    pub on_add: Callback<AnnotationItem>,
+}
+
+#[function_component(AnnotateCanvas)]
+pub fn annotate_canvas(props: &AnnotateCanvasProps) -> Html {
+    let media = props.media_box;
+    let width = (media.right - media.left).max(1.0);
+    let height = (media.top - media.bottom).max(1.0);
+    let view_box = format!("0 0 {width:.1} {height:.1}");
+
+    let drag_origin = use_state(|| None::<(f32, f32)>);
+    let draft_rect = use_state(|| None::<PdfRect>);
+    let draft_points = use_state(Vec::<[f32; 2]>::new);
+
+    let onpointerdown = {
+        let mode = props.mode;
+        let page_number = props.page_number;
+        let text_value = props.text_value.clone();
+        let font_size = props.font_size;
+        let color_rgb = props.color_rgb;
+        let disabled = props.disabled;
+        let on_add = props.on_add.clone();
+        let drag_origin = drag_origin.clone();
+        let draft_rect = draft_rect.clone();
+        let draft_points = draft_points.clone();
+        Callback::from(move |event: PointerEvent| {
+            if disabled {
+                return;
+            }
+            let Some((px, py)) = pointer_to_pdf_coords(&event, media) else {
+                return;
+            };
+            event.prevent_default();
+            match mode {
+                AnnotateToolMode::Text => {
+                    let trimmed = text_value.trim();
+                    if !trimmed.is_empty() {
+                        on_add.emit(AnnotationItem::Text {
+                            page: page_number,
+                            x: px,
+                            y: py,
+                            text: trimmed.to_owned(),
+                            font_size,
+                            color: color_rgb,
+                            opacity: 1.0,
+                        });
+                    }
+                }
+                AnnotateToolMode::Highlight | AnnotateToolMode::Rectangle => {
+                    drag_origin.set(Some((px, py)));
+                    draft_rect.set(None);
+                }
+                AnnotateToolMode::Freehand => {
+                    drag_origin.set(Some((px, py)));
+                    draft_points.set(vec![[px, py]]);
+                }
+            }
+        })
+    };
+
+    let onpointermove = {
+        let mode = props.mode;
+        let drag_origin = drag_origin.clone();
+        let draft_rect = draft_rect.clone();
+        let draft_points = draft_points.clone();
+        Callback::from(move |event: PointerEvent| {
+            let Some((x0, y0)) = *drag_origin else {
+                return;
+            };
+            let Some((x1, y1)) = pointer_to_pdf_coords(&event, media) else {
+                return;
+            };
+            match mode {
+                AnnotateToolMode::Highlight | AnnotateToolMode::Rectangle => {
+                    draft_rect.set(normalized_rect(x0, y0, x1, y1, media));
+                }
+                AnnotateToolMode::Freehand => {
+                    let mut pts = (*draft_points).clone();
+                    let far_enough = pts.last().is_none_or(|last| {
+                        let dx = last[0] - x1;
+                        let dy = last[1] - y1;
+                        dx * dx + dy * dy >= 12.0
+                    });
+                    if far_enough && pts.len() < 1500 {
+                        pts.push([x1, y1]);
+                        draft_points.set(pts);
+                    }
+                }
+                AnnotateToolMode::Text => {}
+            }
+        })
+    };
+
+    let finish_draw = {
+        let mode = props.mode;
+        let page_number = props.page_number;
+        let color_rgb = props.color_rgb;
+        let stroke_width = props.stroke_width;
+        let drag_origin = drag_origin.clone();
+        let draft_rect = draft_rect.clone();
+        let draft_points = draft_points.clone();
+        let on_add = props.on_add.clone();
+        Callback::from(move |_: PointerEvent| {
+            if drag_origin.is_none() {
+                return;
+            }
+            match mode {
+                AnnotateToolMode::Highlight => {
+                    if let Some(rectangle) = *draft_rect {
+                        on_add.emit(AnnotationItem::Highlight {
+                            page: page_number,
+                            rectangle,
+                            color: color_rgb,
+                            opacity: 0.45,
+                        });
+                    }
+                }
+                AnnotateToolMode::Rectangle => {
+                    if let Some(rectangle) = *draft_rect {
+                        on_add.emit(AnnotationItem::Rectangle {
+                            page: page_number,
+                            rectangle,
+                            stroke_color: color_rgb,
+                            fill_color: None,
+                            line_width: stroke_width,
+                            opacity: 1.0,
+                        });
+                    }
+                }
+                AnnotateToolMode::Freehand => {
+                    if draft_points.len() >= 2 {
+                        on_add.emit(AnnotationItem::Freehand {
+                            page: page_number,
+                            points: (*draft_points).clone(),
+                            stroke_color: color_rgb,
+                            line_width: stroke_width,
+                            opacity: 1.0,
+                        });
+                    }
+                }
+                AnnotateToolMode::Text => {}
+            }
+            drag_origin.set(None);
+            draft_rect.set(None);
+            draft_points.set(Vec::new());
+        })
+    };
+
+    let draft_rect_svg = (*draft_rect).map(|r| pdf_rect_to_svg(r, media));
+    let draft_poly_str = points_to_svg_polyline(&draft_points, media);
+    let hint = match props.mode {
+        AnnotateToolMode::Text => "Click pe pagină pentru a plasa textul",
+        AnnotateToolMode::Highlight => "Trage pentru a evidenția (highlight transparent)",
+        AnnotateToolMode::Rectangle => "Trage pentru a desena un dreptunghi",
+        AnnotateToolMode::Freehand => "Ține apăsat și desenează liber / semnează olograf",
+    };
+
+    html! {
+        <div class="preview-box" aria-label="Canvas adnotare PDF">
+            <span class="field-label">{format!("Pagina {} · {hint}", props.page_number)}</span>
+            <svg
+                class="preview-svg interactive-svg annotate-svg"
+                viewBox={view_box}
+                role="img"
+                aria-label="Canvas interactiv de adnotare"
+                onpointerdown={onpointerdown}
+                onpointermove={onpointermove}
+                onpointerup={finish_draw.clone()}
+                onpointerleave={finish_draw}
+            >
+                <rect x="0" y="0" width={format!("{width:.1}")} height={format!("{height:.1}")} class="preview-media" />
+                if let Some(url) = props.preview_image.clone() {
+                    <image
+                        href={url}
+                        x="0"
+                        y="0"
+                        width={format!("{width:.1}")}
+                        height={format!("{height:.1}")}
+                        preserveAspectRatio="none"
+                    />
+                }
+                {props.annotations.iter().map(|item| render_annotation_svg(item, props.page_number, media)).collect::<Html>()}
+                if let Some((x, y, w, h)) = draft_rect_svg {
+                    <rect
+                        x={format!("{x:.1}")}
+                        y={format!("{y:.1}")}
+                        width={format!("{w:.1}")}
+                        height={format!("{h:.1}")}
+                        fill={if props.mode == AnnotateToolMode::Highlight { rgb_hex(props.color_rgb) } else { "none".to_owned() }}
+                        fill-opacity={if props.mode == AnnotateToolMode::Highlight { "0.42" } else { "0" }}
+                        stroke={rgb_hex(props.color_rgb)}
+                        stroke-width={format!("{:.1}", props.stroke_width)}
+                    />
+                }
+                if !draft_poly_str.is_empty() {
+                    <polyline
+                        points={draft_poly_str}
+                        fill="none"
+                        stroke={rgb_hex(props.color_rgb)}
+                        stroke-width={format!("{:.1}", props.stroke_width)}
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                }
+            </svg>
+        </div>
+    }
+}
+
+fn render_annotation_svg(item: &AnnotationItem, page_number: u32, media: PdfRect) -> Html {
+    match item {
+        AnnotationItem::Text {
+            page,
+            x,
+            y,
+            text,
+            font_size,
+            color,
+            opacity,
+        } if *page == page_number => {
+            let sx = *x - media.left;
+            let sy = media.top - *y;
+            html! {
+                <text
+                    x={format!("{sx:.1}")}
+                    y={format!("{sy:.1}")}
+                    font-size={format!("{font_size:.1}")}
+                    fill={rgb_hex(*color)}
+                    fill-opacity={format!("{opacity:.2}")}
+                    class="preview-ann-text"
+                >
+                    {text}
+                </text>
+            }
+        }
+        AnnotationItem::Highlight {
+            page,
+            rectangle,
+            color,
+            opacity,
+        } if *page == page_number => {
+            let (x, y, w, h) = pdf_rect_to_svg(*rectangle, media);
+            html! {
+                <rect
+                    x={format!("{x:.1}")}
+                    y={format!("{y:.1}")}
+                    width={format!("{w:.1}")}
+                    height={format!("{h:.1}")}
+                    fill={rgb_hex(*color)}
+                    fill-opacity={format!("{opacity:.2}")}
+                />
+            }
+        }
+        AnnotationItem::Rectangle {
+            page,
+            rectangle,
+            stroke_color,
+            line_width,
+            opacity,
+            ..
+        } if *page == page_number => {
+            let (x, y, w, h) = pdf_rect_to_svg(*rectangle, media);
+            html! {
+                <rect
+                    x={format!("{x:.1}")}
+                    y={format!("{y:.1}")}
+                    width={format!("{w:.1}")}
+                    height={format!("{h:.1}")}
+                    fill="none"
+                    stroke={rgb_hex(*stroke_color)}
+                    stroke-width={format!("{line_width:.1}")}
+                    stroke-opacity={format!("{opacity:.2}")}
+                />
+            }
+        }
+        AnnotationItem::Freehand {
+            page,
+            points,
+            stroke_color,
+            line_width,
+            opacity,
+        } if *page == page_number => {
+            let poly = points_to_svg_polyline(points, media);
+            html! {
+                <polyline
+                    points={poly}
+                    fill="none"
+                    stroke={rgb_hex(*stroke_color)}
+                    stroke-width={format!("{line_width:.1}")}
+                    stroke-opacity={format!("{opacity:.2}")}
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                />
+            }
+        }
+        _ => Html::default(),
+    }
+}
+
+fn points_to_svg_polyline(points: &[[f32; 2]], media: PdfRect) -> String {
+    points
+        .iter()
+        .map(|pt| format!("{:.1},{:.1}", pt[0] - media.left, media.top - pt[1]))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rgb_hex(rgb: [f32; 3]) -> String {
+    let r = (rgb[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (rgb[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (rgb[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 #[allow(clippy::cast_possible_truncation)]

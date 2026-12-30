@@ -13,7 +13,7 @@ pub struct ToolSeo {
     pub action_label: &'static str,
 }
 
-pub const TOOLS: [ToolSeo; 20] = [
+pub const TOOLS: [ToolSeo; 23] = [
     ToolSeo {
         operation: Operation::Merge,
         path: "/merge",
@@ -114,6 +114,24 @@ pub const TOOLS: [ToolSeo; 20] = [
         action_label: "Aplică watermark",
     },
     ToolSeo {
+        operation: Operation::Annotate,
+        path: "/annotate",
+        nav_label: "Adnotează",
+        option_label: "Adnotează PDF — text, highlight, desen",
+        title: "Adnotează PDF vizual cu text, highlight și desen · PDF Editor Rust/WASM",
+        description: "Adaugă text Unicode, marcaje highlight transparente, dreptunghiuri și semnătură olografă desenată direct pe paginile PDF, local în browser.",
+        action_label: "Salvează adnotările",
+    },
+    ToolSeo {
+        operation: Operation::FillForm,
+        path: "/fill-form",
+        nav_label: "Formulare",
+        option_label: "Completează formulare — AcroForm interactiv",
+        title: "Completează formulare PDF AcroForm local · PDF Editor Rust/WASM",
+        description: "Detectează și completează câmpuri text, bifări și liste din formulare PDF AcroForm cu diacritice românești și flatten opțional, fără upload.",
+        action_label: "Salvează formularul",
+    },
+    ToolSeo {
         operation: Operation::ExtractText,
         path: "/extract-text",
         nav_label: "Extract Text",
@@ -186,6 +204,15 @@ pub const TOOLS: [ToolSeo; 20] = [
         action_label: "Verifică semnăturile",
     },
     ToolSeo {
+        operation: Operation::PdfA,
+        path: "/pdf-a",
+        nav_label: "PDF/A-2b",
+        option_label: "PDF/A-2b — conversie și validare ISO 19005-2",
+        title: "Convertește și validează PDF/A-2b local · PDF Editor Rust/WASM",
+        description: "Convertește PDF-uri în format de arhivare ISO 19005-2 (PDF/A-2b) cu profil ICC sRGB, XMP sincronizat și fonturi încorporate, local în browser.",
+        action_label: "Convertește în PDF/A-2b",
+    },
+    ToolSeo {
         operation: Operation::Flatten,
         path: "/flatten",
         nav_label: "Flatten",
@@ -198,7 +225,7 @@ pub const TOOLS: [ToolSeo; 20] = [
 
 pub const HOME_TITLE: &str =
     "PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser";
-pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 20 de instrumente locale — Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark, Redact, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten.";
+pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 23 de instrumente locale — Merge, Split, Compress, Adnotări, Formulare, Imagini ↔ PDF, Watermark, Redact, AES-256, PKCS#7, PDF/A-2b și Flatten.";
 
 pub fn seo_for(operation: Operation) -> ToolSeo {
     TOOLS
@@ -315,7 +342,7 @@ mod tests {
             assert!(tool.description.chars().count() >= 70);
             assert!(tool.description.chars().count() <= 170);
         }
-        assert_eq!(unique_paths.len(), 20);
+        assert_eq!(unique_paths.len(), 23);
         assert_eq!(operation_from_path("/"), Operation::Merge);
         assert_eq!(operation_from_path("/unknown-route"), Operation::Merge);
     }

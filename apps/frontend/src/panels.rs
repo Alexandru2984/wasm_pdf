@@ -1,12 +1,19 @@
-//! Dedicated UI panels for PDF rasterization (`PDF → PNG`), AES-256
-//! encryption, decryption, PKCS#7 digital signing, and X.509 signature
-//! verification reports. Strictly CSP-safe (zero inline `style=` attributes).
+//! Dedicated UI panels for PDF rasterization (`PDF → PNG`), vector
+//! annotations, interactive `AcroForm` filling, ISO 19005-2 PDF/A-2b conversion
+//! and validation, live output PDF previewing, AES-256 encryption/decryption,
+//! PKCS#7 signing, and X.509 signature verification. Strictly CSP-safe (zero
+//! inline `style=` attributes).
+
+use std::collections::BTreeMap;
 
 use web_sys::{Event, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, InputEvent};
 use yew::prelude::*;
 
-use crate::visual::SignPreview;
-use crate::worker::{PdfPermissions, PdfRect, SignatureVerificationReport};
+use crate::visual::{AnnotateCanvas, AnnotateToolMode, SignPreview};
+use crate::worker::{
+    AnnotationItem, FormFieldInfo, FormFieldType, PdfAValidationReport, PdfPermissions, PdfRect,
+    SignatureVerificationReport,
+};
 
 #[derive(Properties, PartialEq)]
 pub struct RenderPagesPanelProps {
@@ -474,6 +481,558 @@ pub fn verify_report_panel(props: &VerifyReportPanelProps) -> Html {
                     }
                 }).collect::<Html>()}
             </div>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct AnnotatePanelProps {
+    pub page_number: u32,
+    pub page_count: u32,
+    pub media_box: PdfRect,
+    pub mode: AnnotateToolMode,
+    pub text_value: String,
+    pub font_size: f32,
+    pub stroke_width: f32,
+    pub color_rgb: [f32; 3],
+    pub annotations: Vec<AnnotationItem>,
+    pub preview_image: Option<String>,
+    pub disabled: bool,
+    pub on_page: Callback<u32>,
+    pub on_mode: Callback<AnnotateToolMode>,
+    pub on_text: Callback<String>,
+    pub on_font_size: Callback<f32>,
+    pub on_stroke_width: Callback<f32>,
+    pub on_color: Callback<[f32; 3]>,
+    pub on_add: Callback<AnnotationItem>,
+    pub on_undo: Callback<()>,
+    pub on_clear: Callback<()>,
+    pub on_remove: Callback<usize>,
+}
+
+#[function_component(AnnotatePanel)]
+pub fn annotate_panel(props: &AnnotatePanelProps) -> Html {
+    let page_limit = props.page_count.clamp(1, 200);
+    let modes = [
+        (AnnotateToolMode::Text, "Text Unicode"),
+        (AnnotateToolMode::Highlight, "Highlight"),
+        (AnnotateToolMode::Rectangle, "Dreptunghi"),
+        (AnnotateToolMode::Freehand, "Desen / Semnătură"),
+    ];
+    let colors: [(&str, [f32; 3]); 5] = [
+        ("Negru", [0.08, 0.08, 0.08]),
+        ("Albastru", [0.08, 0.28, 0.72]),
+        ("Roșu", [0.82, 0.14, 0.14]),
+        ("Galben", [1.0, 0.93, 0.22]),
+        ("Verde", [0.12, 0.56, 0.26]),
+    ];
+
+    html! {
+        <div class="range-field">
+            <div class="field-row">
+                <span class="field-label">{"Instrument de adnotare"}</span>
+                <div class="preset-row">
+                    <button
+                        type="button"
+                        class="inline-action"
+                        disabled={props.disabled || props.annotations.is_empty()}
+                        onclick={{
+                            let cb = props.on_undo.clone();
+                            Callback::from(move |_| cb.emit(()))
+                        }}
+                    >
+                        {"Undo"}
+                    </button>
+                    <button
+                        type="button"
+                        class="inline-action"
+                        disabled={props.disabled || props.annotations.is_empty()}
+                        onclick={{
+                            let cb = props.on_clear.clone();
+                            Callback::from(move |_| cb.emit(()))
+                        }}
+                    >
+                        {"Șterge toate"}
+                    </button>
+                </div>
+            </div>
+            <div class="tool-mode-bar" role="group" aria-label="Mod adnotare">
+                {modes.into_iter().map(|(mode, label)| {
+                    let active = props.mode == mode;
+                    let cb = props.on_mode.clone();
+                    html! {
+                        <button
+                            type="button"
+                            class={classes!("mode-chip", active.then_some("active"))}
+                            disabled={props.disabled}
+                            onclick={Callback::from(move |_| cb.emit(mode))}
+                        >
+                            {label}
+                        </button>
+                    }
+                }).collect::<Html>()}
+            </div>
+
+            <div class="two-col-fields">
+                <div class="range-field">
+                    <label class="field-label" for="ann-page">{"Pagina activă"}</label>
+                    <select
+                        id="ann-page"
+                        disabled={props.disabled}
+                        onchange={{
+                            let cb = props.on_page.clone();
+                            Callback::from(move |e: Event| {
+                                let v = e.target_unchecked_into::<HtmlSelectElement>().value();
+                                cb.emit(v.parse::<u32>().unwrap_or(1));
+                            })
+                        }}
+                    >
+                        {(1..=page_limit).map(|num| html! {
+                            <option value={num.to_string()} selected={num == props.page_number}>
+                                {format!("Pagina {num}")}
+                            </option>
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+                <div class="range-field">
+                    <span class="field-label">{"Culoare"}</span>
+                    <div class="preset-row">
+                        {colors.into_iter().map(|(label, rgb)| {
+                            let active = (props.color_rgb[0] - rgb[0]).abs() < 0.02
+                                && (props.color_rgb[1] - rgb[1]).abs() < 0.02
+                                && (props.color_rgb[2] - rgb[2]).abs() < 0.02;
+                            let cb = props.on_color.clone();
+                            html! {
+                                <button
+                                    type="button"
+                                    class={classes!("mode-chip", active.then_some("active"))}
+                                    disabled={props.disabled}
+                                    onclick={Callback::from(move |_| cb.emit(rgb))}
+                                >
+                                    {label}
+                                </button>
+                            }
+                        }).collect::<Html>()}
+                    </div>
+                </div>
+            </div>
+
+            if props.mode == AnnotateToolMode::Text {
+                <div class="two-col-fields">
+                    <div class="range-field">
+                        <label class="field-label" for="ann-text">{"Text de plasat (suportă diacritice)"}</label>
+                        <input
+                            id="ann-text"
+                            type="text"
+                            value={props.text_value.clone()}
+                            disabled={props.disabled}
+                            oninput={{
+                                let cb = props.on_text.clone();
+                                Callback::from(move |e: InputEvent| cb.emit(e.target_unchecked_into::<HtmlInputElement>().value()))
+                            }}
+                        />
+                    </div>
+                    <div class="range-field">
+                        <label class="field-label" for="ann-font-size">{"Mărime text (pt)"}</label>
+                        <select
+                            id="ann-font-size"
+                            disabled={props.disabled}
+                            onchange={{
+                                let cb = props.on_font_size.clone();
+                                Callback::from(move |e: Event| {
+                                    let v = e.target_unchecked_into::<HtmlSelectElement>().value();
+                                    cb.emit(v.parse::<f32>().unwrap_or(14.0));
+                                })
+                            }}
+                        >
+                            {[10_u16, 12, 14, 18, 24, 32].into_iter().map(|sz| html! {
+                                <option value={sz.to_string()} selected={(props.font_size - f32::from(sz)).abs() < 0.5}>
+                                    {format!("{sz} pt")}
+                                </option>
+                            }).collect::<Html>()}
+                        </select>
+                    </div>
+                </div>
+            } else if matches!(props.mode, AnnotateToolMode::Rectangle | AnnotateToolMode::Freehand) {
+                <div class="range-field">
+                    <label class="field-label" for="ann-stroke">{"Grosime linie (pt)"}</label>
+                    <select
+                        id="ann-stroke"
+                        disabled={props.disabled}
+                        onchange={{
+                            let cb = props.on_stroke_width.clone();
+                            Callback::from(move |e: Event| {
+                                let v = e.target_unchecked_into::<HtmlSelectElement>().value();
+                                cb.emit(v.parse::<f32>().unwrap_or(2.0));
+                            })
+                        }}
+                    >
+                        {["1", "2", "3", "5"].into_iter().map(|w| {
+                            let val = w.parse::<f32>().unwrap_or(2.0);
+                            html! {
+                                <option value={w} selected={(props.stroke_width - val).abs() < 0.2}>
+                                    {format!("{w} pt")}
+                                </option>
+                            }
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+            }
+
+            <AnnotateCanvas
+                page_number={props.page_number}
+                media_box={props.media_box}
+                mode={props.mode}
+                text_value={props.text_value.clone()}
+                font_size={props.font_size}
+                stroke_width={props.stroke_width}
+                color_rgb={props.color_rgb}
+                annotations={props.annotations.clone()}
+                preview_image={props.preview_image.clone()}
+                disabled={props.disabled}
+                on_add={props.on_add.clone()}
+            />
+
+            if !props.annotations.is_empty() {
+                <ul class="queue-list">
+                    {props.annotations.iter().enumerate().map(|(idx, item)| {
+                        let cb = props.on_remove.clone();
+                        let label = match item {
+                            AnnotationItem::Text { page, text, .. } => format!("Pag. {page} · Text: „{text}”"),
+                            AnnotationItem::Highlight { page, .. } => format!("Pag. {page} · Highlight"),
+                            AnnotationItem::Rectangle { page, .. } => format!("Pag. {page} · Dreptunghi"),
+                            AnnotationItem::Freehand { page, points, .. } => format!("Pag. {page} · Desen ({} pct)", points.len()),
+                        };
+                        html! {
+                            <li class="queue-item">
+                                <span class="queue-meta"><strong>{label}</strong></span>
+                                <button type="button" class="icon-button" aria-label="Șterge adnotarea" disabled={props.disabled} onclick={Callback::from(move |_| cb.emit(idx))}>{"×"}</button>
+                            </li>
+                        }
+                    }).collect::<Html>()}
+                </ul>
+            }
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct FillFormPanelProps {
+    pub fields: Vec<FormFieldInfo>,
+    pub values: BTreeMap<String, String>,
+    pub flatten: bool,
+    pub loading: bool,
+    pub has_file: bool,
+    pub disabled: bool,
+    pub on_change_value: Callback<(String, String)>,
+    pub on_flatten: Callback<bool>,
+}
+
+#[function_component(FillFormPanel)]
+pub fn fill_form_panel(props: &FillFormPanelProps) -> Html {
+    html! {
+        <div class="range-field">
+            if props.loading {
+                <div class="notice">{"Citesc câmpurile AcroForm din document…"}</div>
+            } else if props.has_file && props.fields.is_empty() {
+                <div class="notice">{"Acest PDF nu conține câmpuri de formular AcroForm interactive. Poți adăuga text direct pe pagină folosind instrumentul Adnotează."}</div>
+            } else if !props.fields.is_empty() {
+                <span class="field-label">{format!("Câmpuri detectate ({})", props.fields.len())}</span>
+                <div class="form-fields-list">
+                    {props.fields.iter().map(|field| {
+                        let current_val = props
+                            .values
+                            .get(&field.name)
+                            .cloned()
+                            .unwrap_or_else(|| field.value.clone());
+                        let label = field
+                            .tooltip
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map_or_else(|| field.name.clone(), |tip| format!("{tip} ({})", field.name));
+                        let name_key = field.name.clone();
+                        let is_locked = props.disabled || field.read_only
+                            || matches!(field.field_type, FormFieldType::Signature | FormFieldType::Other);
+                        html! {
+                            <div class="form-field-card">
+                                <div class="field-row">
+                                    <span class="field-label">{label}</span>
+                                    if let Some(pg) = field.page_number {
+                                        <small>{format!("Pag. {pg}")}</small>
+                                    }
+                                </div>
+                                {match field.field_type {
+                                    FormFieldType::Checkbox => {
+                                        let checked = matches!(current_val.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on");
+                                        let cb = props.on_change_value.clone();
+                                        html! {
+                                            <label class="checkbox-row">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    disabled={is_locked}
+                                                    onchange={Callback::from(move |e: Event| {
+                                                        let val = if e.target_unchecked_into::<HtmlInputElement>().checked() { "true" } else { "false" };
+                                                        cb.emit((name_key.clone(), val.to_owned()));
+                                                    })}
+                                                />
+                                                <span>{if checked { "Bifat" } else { "Nebifat" }}</span>
+                                            </label>
+                                        }
+                                    }
+                                    FormFieldType::Choice if !field.options.is_empty() => {
+                                        let cb = props.on_change_value.clone();
+                                        html! {
+                                            <select
+                                                disabled={is_locked}
+                                                onchange={Callback::from(move |e: Event| {
+                                                    let val = e.target_unchecked_into::<HtmlSelectElement>().value();
+                                                    cb.emit((name_key.clone(), val));
+                                                })}
+                                            >
+                                                <option value="" selected={current_val.is_empty()}>{"— Alege o opțiune —"}</option>
+                                                {field.options.iter().map(|opt| html! {
+                                                    <option value={opt.clone()} selected={*opt == current_val}>{opt}</option>
+                                                }).collect::<Html>()}
+                                            </select>
+                                        }
+                                    }
+                                    FormFieldType::Text if field.multiline => {
+                                        let cb = props.on_change_value.clone();
+                                        html! {
+                                            <textarea
+                                                class="pem-textarea"
+                                                value={current_val}
+                                                disabled={is_locked}
+                                                oninput={Callback::from(move |e: InputEvent| {
+                                                    let val = e.target_unchecked_into::<HtmlTextAreaElement>().value();
+                                                    cb.emit((name_key.clone(), val));
+                                                })}
+                                            />
+                                        }
+                                    }
+                                    FormFieldType::Text | FormFieldType::Choice => {
+                                        let cb = props.on_change_value.clone();
+                                        html! {
+                                            <div class="range-field">
+                                                <input
+                                                    type="text"
+                                                    value={current_val}
+                                                    disabled={is_locked}
+                                                    oninput={Callback::from(move |e: InputEvent| {
+                                                        let val = e.target_unchecked_into::<HtmlInputElement>().value();
+                                                        cb.emit((name_key.clone(), val));
+                                                    })}
+                                                />
+                                            </div>
+                                        }
+                                    }
+                                    FormFieldType::Signature => html! { <small>{"Câmp de semnătură digitală (folosește instrumentul Semnează)."}</small> },
+                                    FormFieldType::Other => html! { <small>{"Câmp ne-editabil / buton."}</small> },
+                                }}
+                            </div>
+                        }
+                    }).collect::<Html>()}
+                </div>
+                <label class="checkbox-row" for="form-flatten">
+                    <input
+                        id="form-flatten"
+                        type="checkbox"
+                        checked={props.flatten}
+                        disabled={props.disabled}
+                        onchange={{
+                            let cb = props.on_flatten.clone();
+                            Callback::from(move |e: Event| cb.emit(e.target_unchecked_into::<HtmlInputElement>().checked()))
+                        }}
+                    />
+                    <span>{"Fixează câmpurile după completare (Flatten permanent)"}</span>
+                </label>
+            }
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct PdfAPanelProps {
+    pub validate_only: bool,
+    pub title: String,
+    pub author: String,
+    pub disabled: bool,
+    pub on_validate_only: Callback<bool>,
+    pub on_title: Callback<String>,
+    pub on_author: Callback<String>,
+}
+
+#[function_component(PdfAPanel)]
+pub fn pdfa_panel(props: &PdfAPanelProps) -> Html {
+    html! {
+        <div class="range-field">
+            <div class="tool-mode-bar" role="group" aria-label="Mod PDF/A-2b">
+                <button
+                    type="button"
+                    class={classes!("mode-chip", (!props.validate_only).then_some("active"))}
+                    disabled={props.disabled}
+                    onclick={{
+                        let cb = props.on_validate_only.clone();
+                        Callback::from(move |_| cb.emit(false))
+                    }}
+                >
+                    {"Convertește în PDF/A-2b + raport"}
+                </button>
+                <button
+                    type="button"
+                    class={classes!("mode-chip", props.validate_only.then_some("active"))}
+                    disabled={props.disabled}
+                    onclick={{
+                        let cb = props.on_validate_only.clone();
+                        Callback::from(move |_| cb.emit(true))
+                    }}
+                >
+                    {"Doar validează conformitatea"}
+                </button>
+            </div>
+            if !props.validate_only {
+                <div class="two-col-fields">
+                    <div class="range-field">
+                        <label class="field-label" for="pdfa-title">{"Titlu document XMP (opțional)"}</label>
+                        <input
+                            id="pdfa-title"
+                            type="text"
+                            value={props.title.clone()}
+                            disabled={props.disabled}
+                            placeholder="Păstrează titlul existent sau setează unul nou"
+                            oninput={{
+                                let cb = props.on_title.clone();
+                                Callback::from(move |e: InputEvent| cb.emit(e.target_unchecked_into::<HtmlInputElement>().value()))
+                            }}
+                        />
+                    </div>
+                    <div class="range-field">
+                        <label class="field-label" for="pdfa-author">{"Autor XMP (opțional)"}</label>
+                        <input
+                            id="pdfa-author"
+                            type="text"
+                            value={props.author.clone()}
+                            disabled={props.disabled}
+                            placeholder="Sincronizat în /Info și dc:creator"
+                            oninput={{
+                                let cb = props.on_author.clone();
+                                Callback::from(move |e: InputEvent| cb.emit(e.target_unchecked_into::<HtmlInputElement>().value()))
+                            }}
+                        />
+                    </div>
+                </div>
+            }
+            <small>{"ISO 19005-2 (PDF/A-2b): integrează profil ICC sRGB (GTS_PDFA1), XMP necomprimat sincronizat, substituie fonturile standard Base-14 neîncorporate, elimină JavaScript/acțiuni automate și re-comprimă LZW → Flate. Fonturile custom neîncorporate sunt semnalate onest în raport."}</small>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct PdfAReportPanelProps {
+    pub report: PdfAValidationReport,
+    pub duration_ms: u64,
+}
+
+#[function_component(PdfAReportPanel)]
+pub fn pdfa_report_panel(props: &PdfAReportPanelProps) -> Html {
+    let report = &props.report;
+    html! {
+        <div class="results" aria-live="polite">
+            <div class="results-header">
+                <div>
+                    <p class="step">{"02 / Conformitate ISO 19005-2"}</p>
+                    <h2>{&report.summary}</h2>
+                </div>
+                <div class="perf-metrics">
+                    <span class={classes!("verify-badge", if report.compliant { "ok" } else { "fail" })}>
+                        {if report.compliant { "CONFORM PDF/A-2b" } else { "NECONFORM" }}
+                    </span>
+                    <span>{format!("{} ms", props.duration_ms)}</span>
+                </div>
+            </div>
+            <div class="pdfa-checks">
+                {report.checks.iter().map(|check| html! {
+                    <div class="pdfa-check-row">
+                        <div>
+                            <strong>{&check.label}</strong>
+                            <small>{&check.detail}</small>
+                        </div>
+                        <span class={classes!("verify-badge", if check.passed { "ok" } else { "fail" })}>
+                            {if check.passed { "OK" } else { "EȘUAT" }}
+                        </span>
+                    </div>
+                }).collect::<Html>()}
+            </div>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct OutputPdfPreviewerProps {
+    pub file_name: String,
+    pub page_number: u32,
+    pub page_count: u32,
+    pub image_url: Option<String>,
+    pub loading: bool,
+    pub on_prev: Callback<()>,
+    pub on_next: Callback<()>,
+    pub on_close: Callback<()>,
+}
+
+#[function_component(OutputPdfPreviewer)]
+pub fn output_pdf_previewer(props: &OutputPdfPreviewerProps) -> Html {
+    html! {
+        <div class="output-preview-box" aria-label="Previzualizare PDF rezultat">
+            <div class="field-row">
+                <span class="field-label">
+                    {format!("Previzualizare: {} · Pag. {} / {}", props.file_name, props.page_number, props.page_count.max(1))}
+                </span>
+                <div class="preset-row">
+                    <button
+                        type="button"
+                        class="inline-action"
+                        disabled={props.loading || props.page_number <= 1}
+                        onclick={{
+                            let cb = props.on_prev.clone();
+                            Callback::from(move |_| cb.emit(()))
+                        }}
+                    >
+                        {"← Anterioară"}
+                    </button>
+                    <button
+                        type="button"
+                        class="inline-action"
+                        disabled={props.loading || props.page_number >= props.page_count}
+                        onclick={{
+                            let cb = props.on_next.clone();
+                            Callback::from(move |_| cb.emit(()))
+                        }}
+                    >
+                        {"Următoare →"}
+                    </button>
+                    <button
+                        type="button"
+                        class="inline-action"
+                        onclick={{
+                            let cb = props.on_close.clone();
+                            Callback::from(move |_| cb.emit(()))
+                        }}
+                    >
+                        {"Închide"}
+                    </button>
+                </div>
+            </div>
+            if props.loading {
+                <div class="notice">{"Randez pagina în worker (hayro)…"}</div>
+            } else if let Some(url) = &props.image_url {
+                <img
+                    class="output-preview-img"
+                    src={url.clone()}
+                    alt={format!("Previzualizare {} pagina {}", props.file_name, props.page_number)}
+                />
+            }
         </div>
     }
 }

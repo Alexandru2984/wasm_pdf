@@ -10,15 +10,16 @@ use auth::{AuthPanel, AuthSession};
 use gloo::events::EventListener;
 use gloo::net::http::Request;
 use panels::{
-    DecryptPanel, EncryptPanel, RenderPagesPanel, SignPanel, VerifyInputPanel, VerifyReportPanel,
+    AnnotatePanel, DecryptPanel, EncryptPanel, FillFormPanel, OutputPdfPreviewer, PdfAPanel,
+    PdfAReportPanel, RenderPagesPanel, SignPanel, VerifyInputPanel, VerifyReportPanel,
 };
 use seo::{
     TOOLS, initial_operation_from_location, operation_from_path, seo_for, sync_head_and_url,
 };
 use serde::Serialize;
 use visual::{
-    CropPreview, PageSelectorGrid, RedactPreview, ReorderGrid, WatermarkPreview, expand_ranges,
-    pages_to_range_string,
+    AnnotateToolMode, CropPreview, PageSelectorGrid, RedactPreview, ReorderGrid, WatermarkPreview,
+    expand_ranges, pages_to_range_string,
 };
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{
@@ -26,8 +27,9 @@ use web_sys::{
     InputEvent, MouseEvent, Url,
 };
 use worker::{
-    CompressOptions, DocumentInfo, EncryptOptions, ImagePageSize, ImagesToPdfOptions,
-    MetadataUpdate, Operation, OperationOptions, PageNumberOptions, PageNumberPosition, PageRange,
+    AnnotationItem, CompressOptions, DocumentInfo, EncryptOptions, FormFieldInfo, FormFillOptions,
+    ImagePageSize, ImagesToPdfOptions, MetadataUpdate, Operation, OperationOptions,
+    PageNumberOptions, PageNumberPosition, PageRange, PdfAConvertOptions, PdfAValidationReport,
     PdfPermissions, PdfRect, RedactionRegion, RenderOptions, SignOptions,
     SignatureVerificationReport, VisibleSignatureStamp, WatermarkOptions, WorkerResponse,
 };
@@ -35,8 +37,11 @@ use yew::prelude::*;
 
 const MAX_WATERMARK_CHARS: usize = 256;
 
-const CHAIN_TARGETS: [(Operation, &str); 11] = [
+const CHAIN_TARGETS: [(Operation, &str); 14] = [
     (Operation::Compress, "Compress"),
+    (Operation::Annotate, "Adnotează"),
+    (Operation::FillForm, "Formulare"),
+    (Operation::PdfA, "PDF/A-2b"),
     (Operation::Watermark, "Watermark"),
     (Operation::PageNumbers, "Numerotare"),
     (Operation::Redact, "Redact"),
@@ -115,6 +120,24 @@ fn app() -> Html {
     let sign_stamp_box = use_state(|| "340, 48, 555, 128".to_owned());
     let verify_roots_pem = use_state(String::new);
     let verify_report = use_state(|| None::<(SignatureVerificationReport, u64)>);
+    let ann_page = use_state(|| 1_u32);
+    let ann_mode = use_state(|| AnnotateToolMode::Text);
+    let ann_text = use_state(|| "Notă aprobată".to_owned());
+    let ann_font_size = use_state(|| 14.0_f32);
+    let ann_stroke = use_state(|| 2.0_f32);
+    let ann_color = use_state(|| [0.08_f32, 0.28, 0.72]);
+    let annotations = use_state(Vec::<AnnotationItem>::new);
+    let form_fields = use_state(Vec::<FormFieldInfo>::new);
+    let form_values = use_state(BTreeMap::<String, String>::new);
+    let form_flatten = use_state(|| false);
+    let forms_loading = use_state(|| false);
+    let pdfa_validate_only = use_state(|| false);
+    let pdfa_title = use_state(String::new);
+    let pdfa_author = use_state(String::new);
+    let pdfa_report = use_state(|| None::<(PdfAValidationReport, u64)>);
+    let output_preview = use_state(|| None::<(File, String, u32, u32)>);
+    let output_preview_url = use_state(|| None::<String>);
+    let output_preview_loading = use_state(|| false);
     let zip_download = use_state(|| None::<DownloadFile>);
     let zipping = use_state(|| false);
     let busy = use_state(|| false);
@@ -311,12 +334,11 @@ fn app() -> Html {
         let primary_file = files.first().cloned();
         let info_snapshot = (*doc_info).clone();
         let current_op = *operation;
-        let target_page = if current_op == Operation::Redact {
-            (*redact_page).max(1)
-        } else if current_op == Operation::Sign {
-            (*sign_stamp_page).max(1)
-        } else {
-            1
+        let target_page = match current_op {
+            Operation::Redact => (*redact_page).max(1),
+            Operation::Sign => (*sign_stamp_page).max(1),
+            Operation::Annotate => (*ann_page).max(1),
+            _ => 1,
         };
         let active_preview_url = active_preview_url.clone();
         let preview_key = primary_file
@@ -335,7 +357,11 @@ fn app() -> Html {
         use_effect_with(preview_key, move |_| {
             let needs_overlay = matches!(
                 current_op,
-                Operation::Crop | Operation::Watermark | Operation::Redact | Operation::Sign
+                Operation::Crop
+                    | Operation::Watermark
+                    | Operation::Redact
+                    | Operation::Sign
+                    | Operation::Annotate
             );
             revoke_opt_url(&active_preview_url);
             active_preview_url.set(None);
@@ -376,6 +402,109 @@ fn app() -> Html {
         });
     }
 
+    // Auto-inspect interactive AcroForm fields when a PDF is loaded into FillForm.
+    {
+        let primary_file = files.first().cloned();
+        let info_snapshot = (*doc_info).clone();
+        let current_op = *operation;
+        let form_fields = form_fields.clone();
+        let form_values = form_values.clone();
+        let forms_loading = forms_loading.clone();
+        let forms_key = primary_file
+            .as_ref()
+            .zip(info_snapshot.as_ref())
+            .map(|(f, info)| (f.name(), f.size().to_bits(), info.encrypted, current_op));
+        use_effect_with(forms_key, move |_| {
+            form_fields.set(Vec::new());
+            form_values.set(BTreeMap::new());
+            if current_op == Operation::FillForm
+                && let Some(file) = primary_file
+                && let Some(info) = info_snapshot
+                && !info.encrypted
+            {
+                forms_loading.set(true);
+                let form_fields = form_fields.clone();
+                let form_values = form_values.clone();
+                let forms_loading = forms_loading.clone();
+                spawn_local(async move {
+                    let Ok(req) = worker::read_inspect_forms_request(file).await else {
+                        forms_loading.set(false);
+                        return;
+                    };
+                    let cb_loading = forms_loading.clone();
+                    let cb = Callback::from(move |response: Result<WorkerResponse, String>| {
+                        cb_loading.set(false);
+                        if let Ok(WorkerResponse::FormsInspected { fields }) = response {
+                            let mut initial = BTreeMap::new();
+                            for field in &fields {
+                                initial.insert(field.name.clone(), field.value.clone());
+                            }
+                            form_values.set(initial);
+                            form_fields.set(fields);
+                        }
+                    });
+                    if worker::dispatch(req, cb).is_err() {
+                        forms_loading.set(false);
+                    }
+                });
+            } else {
+                forms_loading.set(false);
+            }
+            || ()
+        });
+    }
+
+    // Render the active page of an output PDF via hayro for live pre-download inspection.
+    {
+        let preview_state = (*output_preview).clone();
+        let output_preview_url = output_preview_url.clone();
+        let output_preview_loading = output_preview_loading.clone();
+        let out_key = preview_state
+            .as_ref()
+            .map(|(f, name, page, total)| (name.clone(), f.size().to_bits(), *page, *total));
+        use_effect_with(out_key, move |_| {
+            revoke_opt_url(&output_preview_url);
+            output_preview_url.set(None);
+            if let Some((file, _name, page, _total)) = preview_state {
+                output_preview_loading.set(true);
+                let output_preview_url = output_preview_url.clone();
+                let output_preview_loading = output_preview_loading.clone();
+                spawn_local(async move {
+                    let Ok(req) = worker::read_render_preview_request(
+                        file,
+                        vec![PageRange {
+                            start: page,
+                            end: page,
+                        }],
+                        920,
+                    )
+                    .await
+                    else {
+                        output_preview_loading.set(false);
+                        return;
+                    };
+                    let cb_loading = output_preview_loading.clone();
+                    let cb = Callback::from(move |response: Result<WorkerResponse, String>| {
+                        cb_loading.set(false);
+                        if let Ok(WorkerResponse::Success { files, .. }) = response
+                            && let Some(first) = files.into_iter().next()
+                            && let Ok(url) = bytes_to_blob_url(&first.bytes, &first.mime_type)
+                        {
+                            revoke_opt_url(&output_preview_url);
+                            output_preview_url.set(Some(url));
+                        }
+                    });
+                    if worker::dispatch(req, cb).is_err() {
+                        output_preview_loading.set(false);
+                    }
+                });
+            } else {
+                output_preview_loading.set(false);
+            }
+            || ()
+        });
+    }
+
     let select_operation = {
         let operation = operation.clone();
         let files = files.clone();
@@ -388,6 +517,12 @@ fn app() -> Html {
         let redaction_regions = redaction_regions.clone();
         let sign_stamp_page = sign_stamp_page.clone();
         let verify_report = verify_report.clone();
+        let ann_page = ann_page.clone();
+        let annotations = annotations.clone();
+        let form_fields = form_fields.clone();
+        let form_values = form_values.clone();
+        let pdfa_report = pdfa_report.clone();
+        let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let error = error.clone();
         Callback::from(move |next: Operation| {
@@ -401,8 +536,14 @@ fn app() -> Html {
             order_text.set(String::new());
             redact_page.set(1);
             sign_stamp_page.set(1);
+            ann_page.set(1);
             redaction_regions.set(Vec::new());
+            annotations.set(Vec::new());
+            form_fields.set(Vec::new());
+            form_values.set(BTreeMap::new());
             verify_report.set(None);
+            pdfa_report.set(None);
+            output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
             files.set(Vec::new());
@@ -426,6 +567,12 @@ fn app() -> Html {
         let sign_stamp_page = sign_stamp_page.clone();
         let redaction_regions = redaction_regions.clone();
         let verify_report = verify_report.clone();
+        let ann_page = ann_page.clone();
+        let annotations = annotations.clone();
+        let form_fields = form_fields.clone();
+        let form_values = form_values.clone();
+        let pdfa_report = pdfa_report.clone();
+        let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let error = error.clone();
         Callback::from(move |(next, file): (Operation, File)| {
@@ -439,8 +586,14 @@ fn app() -> Html {
             order_text.set(String::new());
             redact_page.set(1);
             sign_stamp_page.set(1);
+            ann_page.set(1);
             redaction_regions.set(Vec::new());
+            annotations.set(Vec::new());
+            form_fields.set(Vec::new());
+            form_values.set(BTreeMap::new());
             verify_report.set(None);
+            pdfa_report.set(None);
+            output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
             doc_info.set(None);
@@ -449,6 +602,49 @@ fn app() -> Html {
             revoke_downloads(&downloads);
             downloads.set(Vec::new());
             files.set(vec![file]);
+        })
+    };
+
+    let open_output_preview = {
+        let output_preview = output_preview.clone();
+        let output_preview_loading = output_preview_loading.clone();
+        let error = error.clone();
+        Callback::from(move |(file, name): (File, String)| {
+            output_preview_loading.set(true);
+            let output_preview = output_preview.clone();
+            let output_preview_loading = output_preview_loading.clone();
+            let error = error.clone();
+            spawn_local(async move {
+                let Ok(req) = worker::read_inspect_request(file.clone()).await else {
+                    output_preview_loading.set(false);
+                    return;
+                };
+                let cb_loading = output_preview_loading.clone();
+                let cb = Callback::from(move |response: Result<WorkerResponse, String>| {
+                    match response {
+                        Ok(WorkerResponse::Inspected { info }) => {
+                            if info.encrypted {
+                                cb_loading.set(false);
+                                error.set(Some(
+                                "PDF-ul rezultat este criptat cu parolă și nu poate fi previzualizat fără decriptare."
+                                    .to_owned(),
+                            ));
+                            } else {
+                                output_preview.set(Some((
+                                    file.clone(),
+                                    name.clone(),
+                                    1,
+                                    info.page_count.max(1),
+                                )));
+                            }
+                        }
+                        _ => cb_loading.set(false),
+                    }
+                });
+                if worker::dispatch(req, cb).is_err() {
+                    output_preview_loading.set(false);
+                }
+            });
         })
     };
 
@@ -466,6 +662,9 @@ fn app() -> Html {
         let error = error.clone();
         let downloads = downloads.clone();
         let process_summary = process_summary.clone();
+        let verify_report = verify_report.clone();
+        let pdfa_report = pdfa_report.clone();
+        let output_preview = output_preview.clone();
         Callback::from(move |incoming: Vec<File>| {
             let is_images_mode = *operation == Operation::ImagesToPdf;
             let accepted = incoming
@@ -496,6 +695,9 @@ fn app() -> Html {
             }
             error.set(None);
             process_summary.set(None);
+            verify_report.set(None);
+            pdfa_report.set(None);
+            output_preview.set(None);
             revoke_downloads(&downloads);
             downloads.set(Vec::new());
         })
@@ -629,6 +831,15 @@ fn app() -> Html {
         let sign_stamp_box = sign_stamp_box.clone();
         let verify_roots_pem = verify_roots_pem.clone();
         let verify_report = verify_report.clone();
+        let annotations = annotations.clone();
+        let form_fields = form_fields.clone();
+        let form_values = form_values.clone();
+        let form_flatten = form_flatten.clone();
+        let pdfa_validate_only = pdfa_validate_only.clone();
+        let pdfa_title = pdfa_title.clone();
+        let pdfa_author = pdfa_author.clone();
+        let pdfa_report = pdfa_report.clone();
+        let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let busy = busy.clone();
         let error = error.clone();
@@ -818,12 +1029,51 @@ fn app() -> Html {
             } else {
                 None
             };
+            let ann_items = if current_operation == Operation::Annotate {
+                let items = (*annotations).clone();
+                if items.is_empty() {
+                    error.set(Some(
+                        "Adaugă cel puțin o adnotare pe pagină (text, highlight, dreptunghi sau desen)."
+                            .to_owned(),
+                    ));
+                    return;
+                }
+                items
+            } else {
+                Vec::new()
+            };
+            let form_fill = if current_operation == Operation::FillForm {
+                if form_fields.is_empty() {
+                    error.set(Some(
+                        "Documentul nu conține câmpuri AcroForm detectate.".to_owned(),
+                    ));
+                    return;
+                }
+                Some(FormFillOptions {
+                    values: (*form_values).clone(),
+                    flatten: *form_flatten,
+                })
+            } else {
+                None
+            };
+            let effective_operation = if current_operation == Operation::PdfA && *pdfa_validate_only
+            {
+                Operation::ValidatePdfA
+            } else {
+                current_operation
+            };
+            let pdfa = (effective_operation == Operation::PdfA).then(|| PdfAConvertOptions {
+                title: non_empty(&pdfa_title),
+                author: non_empty(&pdfa_author),
+            });
             let input_bytes = total_file_bytes(&selected_files);
 
             busy.set(true);
             error.set(None);
             process_summary.set(None);
             verify_report.set(None);
+            pdfa_report.set(None);
+            output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
             revoke_downloads(&downloads);
@@ -834,9 +1084,10 @@ fn app() -> Html {
             let downloads = downloads.clone();
             let process_summary = process_summary.clone();
             let verify_report = verify_report.clone();
+            let pdfa_report = pdfa_report.clone();
             spawn_local(async move {
                 let request = match worker::read_request(
-                    current_operation,
+                    effective_operation,
                     selected_files,
                     OperationOptions {
                         ranges,
@@ -854,6 +1105,9 @@ fn app() -> Html {
                         decrypt_password,
                         sign,
                         trusted_roots_pem,
+                        annotations: ann_items,
+                        form_fill,
+                        pdfa,
                     },
                 )
                 .await
@@ -910,7 +1164,42 @@ fn app() -> Html {
                             verify_report.set(Some((report, duration_ms)));
                             report_telemetry(Operation::VerifySignatures, "success", duration_ms);
                         }
-                        Ok(WorkerResponse::Inspected { .. }) => {}
+                        Ok(WorkerResponse::PdfAConverted {
+                            files,
+                            report,
+                            duration_ms,
+                        }) => {
+                            let output = files
+                                .into_iter()
+                                .filter_map(|file| match file.into_download() {
+                                    Ok(file) => Some(file),
+                                    Err(message) => {
+                                        callback_error.set(Some(message));
+                                        None
+                                    }
+                                })
+                                .collect::<Vec<_>>();
+                            let output_bytes = output.iter().map(|file| file.size_bytes).sum();
+                            process_summary.set(Some(ProcessSummary {
+                                duration_ms,
+                                input_bytes,
+                                output_bytes,
+                            }));
+                            downloads.set(output);
+                            pdfa_report.set(Some((report, duration_ms)));
+                            report_telemetry(Operation::PdfA, "success", duration_ms);
+                        }
+                        Ok(WorkerResponse::PdfAValidated {
+                            report,
+                            duration_ms,
+                        }) => {
+                            pdfa_report.set(Some((report, duration_ms)));
+                            report_telemetry(Operation::ValidatePdfA, "success", duration_ms);
+                        }
+                        Ok(
+                            WorkerResponse::Inspected { .. }
+                            | WorkerResponse::FormsInspected { .. },
+                        ) => {}
                         Err(message) => callback_error.set(Some(message)),
                     }
                 });
@@ -1013,6 +1302,9 @@ fn app() -> Html {
     let is_decrypt = *operation == Operation::Decrypt;
     let is_sign = *operation == Operation::Sign;
     let is_verify = *operation == Operation::VerifySignatures;
+    let is_annotate = *operation == Operation::Annotate;
+    let is_fill_form = *operation == Operation::FillForm;
+    let is_pdfa = *operation == Operation::PdfA;
     let is_flatten = *operation == Operation::Flatten;
     let is_compress = *operation == Operation::Compress;
     let is_delete_pages = *operation == Operation::DeletePages;
@@ -1071,6 +1363,11 @@ fn app() -> Html {
     let active_sign_media = doc_info
         .as_ref()
         .and_then(|info| info.pages.iter().find(|p| p.number == active_sign_page))
+        .map_or(preview_media_box, |page| page.media_box);
+    let active_ann_page = (*ann_page).clamp(1, redact_page_count);
+    let active_ann_media = doc_info
+        .as_ref()
+        .and_then(|info| info.pages.iter().find(|p| p.number == active_ann_page))
         .map_or(preview_media_box, |page| page.media_box);
 
     html! {
@@ -2106,6 +2403,128 @@ fn app() -> Html {
                     />
                 }
 
+                if is_annotate {
+                    <AnnotatePanel
+                        page_number={active_ann_page}
+                        page_count={redact_page_count}
+                        media_box={active_ann_media}
+                        mode={*ann_mode}
+                        text_value={(*ann_text).clone()}
+                        font_size={*ann_font_size}
+                        stroke_width={*ann_stroke}
+                        color_rgb={*ann_color}
+                        annotations={(*annotations).clone()}
+                        preview_image={(*active_preview_url).clone()}
+                        disabled={*busy}
+                        on_page={{
+                            let ann_page = ann_page.clone();
+                            Callback::from(move |p| ann_page.set(p))
+                        }}
+                        on_mode={{
+                            let ann_mode = ann_mode.clone();
+                            let ann_color = ann_color.clone();
+                            Callback::from(move |mode: AnnotateToolMode| {
+                                if mode == AnnotateToolMode::Highlight {
+                                    ann_color.set([1.0, 0.93, 0.22]);
+                                } else if ann_color[0] > 0.95 && ann_color[1] > 0.85 {
+                                    ann_color.set([0.08, 0.28, 0.72]);
+                                }
+                                ann_mode.set(mode);
+                            })
+                        }}
+                        on_text={{
+                            let ann_text = ann_text.clone();
+                            Callback::from(move |v| ann_text.set(v))
+                        }}
+                        on_font_size={{
+                            let ann_font_size = ann_font_size.clone();
+                            Callback::from(move |v| ann_font_size.set(v))
+                        }}
+                        on_stroke_width={{
+                            let ann_stroke = ann_stroke.clone();
+                            Callback::from(move |v| ann_stroke.set(v))
+                        }}
+                        on_color={{
+                            let ann_color = ann_color.clone();
+                            Callback::from(move |c| ann_color.set(c))
+                        }}
+                        on_add={{
+                            let annotations = annotations.clone();
+                            Callback::from(move |item: AnnotationItem| {
+                                let mut next = (*annotations).clone();
+                                next.push(item);
+                                annotations.set(next);
+                            })
+                        }}
+                        on_undo={{
+                            let annotations = annotations.clone();
+                            Callback::from(move |()| {
+                                let mut next = (*annotations).clone();
+                                next.pop();
+                                annotations.set(next);
+                            })
+                        }}
+                        on_clear={{
+                            let annotations = annotations.clone();
+                            Callback::from(move |()| annotations.set(Vec::new()))
+                        }}
+                        on_remove={{
+                            let annotations = annotations.clone();
+                            Callback::from(move |idx: usize| {
+                                let mut next = (*annotations).clone();
+                                if idx < next.len() {
+                                    next.remove(idx);
+                                    annotations.set(next);
+                                }
+                            })
+                        }}
+                    />
+                }
+
+                if is_fill_form {
+                    <FillFormPanel
+                        fields={(*form_fields).clone()}
+                        values={(*form_values).clone()}
+                        flatten={*form_flatten}
+                        loading={*forms_loading}
+                        has_file={!files.is_empty()}
+                        disabled={*busy}
+                        on_change_value={{
+                            let form_values = form_values.clone();
+                            Callback::from(move |(k, v): (String, String)| {
+                                let mut next = (*form_values).clone();
+                                next.insert(k, v);
+                                form_values.set(next);
+                            })
+                        }}
+                        on_flatten={{
+                            let form_flatten = form_flatten.clone();
+                            Callback::from(move |v| form_flatten.set(v))
+                        }}
+                    />
+                }
+
+                if is_pdfa {
+                    <PdfAPanel
+                        validate_only={*pdfa_validate_only}
+                        title={(*pdfa_title).clone()}
+                        author={(*pdfa_author).clone()}
+                        disabled={*busy}
+                        on_validate_only={{
+                            let pdfa_validate_only = pdfa_validate_only.clone();
+                            Callback::from(move |v| pdfa_validate_only.set(v))
+                        }}
+                        on_title={{
+                            let pdfa_title = pdfa_title.clone();
+                            Callback::from(move |v| pdfa_title.set(v))
+                        }}
+                        on_author={{
+                            let pdfa_author = pdfa_author.clone();
+                            Callback::from(move |v| pdfa_author.set(v))
+                        }}
+                    />
+                }
+
                 if is_flatten {
                     <div class="notice">
                         {"Câmpurile de formular AcroForm (inclusiv appearance matrices complexe) sunt transformate în conținut permanent. Linkurile și comentariile rămân adnotări."}
@@ -2116,6 +2535,8 @@ fn app() -> Html {
                     if *busy {
                         <span class="spinner" aria-hidden="true"></span>
                         {"Procesez în worker…"}
+                    } else if is_pdfa && *pdfa_validate_only {
+                        {"Validează conformitate PDF/A-2b"}
                     } else {
                         {current_tool.action_label}
                     }
@@ -2127,6 +2548,10 @@ fn app() -> Html {
 
                 if let Some((report, duration_ms)) = &*verify_report {
                     <VerifyReportPanel report={report.clone()} duration_ms={*duration_ms} />
+                }
+
+                if let Some((report, duration_ms)) = &*pdfa_report {
+                    <PdfAReportPanel report={report.clone()} duration_ms={*duration_ms} />
                 }
 
                 if !downloads.is_empty() {
@@ -2171,6 +2596,21 @@ fn app() -> Html {
                                     </a>
                                     if let Some(pdf_file) = file.chain_pdf.clone() {
                                         <div class="chain-bar">
+                                            <button
+                                                type="button"
+                                                class="inline-action"
+                                                onclick={{
+                                                    let open_output_preview = open_output_preview.clone();
+                                                    let preview_file = pdf_file.clone();
+                                                    let preview_name = file.name.clone();
+                                                    Callback::from(move |_| {
+                                                        open_output_preview
+                                                            .emit((preview_file.clone(), preview_name.clone()));
+                                                    })
+                                                }}
+                                            >
+                                                {"Previzualizează PDF"}
+                                            </button>
                                             <span class="chain-label">{"Continuă direct în:"}</span>
                                             {CHAIN_TARGETS.iter().filter(|(op, _)| *op != *operation).map(|&(target_op, label)| {
                                                 let chain_pdf_to = chain_pdf_to.clone();
@@ -2190,6 +2630,39 @@ fn app() -> Html {
                                 </div>
                             }).collect::<Html>()}
                         </div>
+                        if let Some((_file, name, page, total)) = &*output_preview {
+                            <OutputPdfPreviewer
+                                file_name={name.clone()}
+                                page_number={*page}
+                                page_count={*total}
+                                image_url={(*output_preview_url).clone()}
+                                loading={*output_preview_loading}
+                                on_prev={{
+                                    let output_preview = output_preview.clone();
+                                    Callback::from(move |()| {
+                                        if let Some((f, n, p, t)) = (*output_preview).clone()
+                                            && p > 1
+                                        {
+                                            output_preview.set(Some((f, n, p - 1, t)));
+                                        }
+                                    })
+                                }}
+                                on_next={{
+                                    let output_preview = output_preview.clone();
+                                    Callback::from(move |()| {
+                                        if let Some((f, n, p, t)) = (*output_preview).clone()
+                                            && p < t
+                                        {
+                                            output_preview.set(Some((f, n, p + 1, t)));
+                                        }
+                                    })
+                                }}
+                                on_close={{
+                                    let output_preview = output_preview.clone();
+                                    Callback::from(move |()| output_preview.set(None))
+                                }}
+                            />
+                        }
                     </div>
                 }
             </section>
@@ -2208,21 +2681,21 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Zero upload de documente"}</h3>
-                        <p>{"Conținutul PDF, imaginile, parolele și cheile de semnare nu părăsesc browserul. 20 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
+                        <p>{"Conținutul PDF, formularele, parolele și cheile de semnare nu părăsesc browserul. 23 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
                     </article>
                     <article class="feature-card">
-                        <h3>{"Randare locală & pipeline în memorie"}</h3>
-                        <p>{"Paginile sunt randate real în Rust (hayro) ca thumbnail-uri și fundal pentru desenare interactivă Crop/Redact/Watermark/Sign, cu export ZIP și continuare între unelte fără re-upload."}</p>
+                        <h3>{"Randare locală & previzualizare rezultat"}</h3>
+                        <p>{"Paginile sunt randate real în Rust (hayro) ca thumbnail-uri, fundal interactiv pentru Crop/Redact/Watermark/Sign/Adnotează și previzualizare live pagină cu pagină înainte de descărcare, cu export ZIP și continuare între unelte în memorie."}</p>
                     </article>
                 </div>
                 <div class="faq-list">
                     <details class="faq-item">
                         <summary>{"Fișierele mele PDF sunt încărcate pe un server?"}</summary>
-                        <p>{"Nu. Toate transformările PDF, randarea paginilor, criptarea AES-256 și semnarea PKCS#7 se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly."}</p>
+                        <p>{"Nu. Toate transformările PDF, randarea paginilor, adnotările, completarea formularelor, conversia PDF/A-2b, criptarea AES-256 și semnarea PKCS#7 se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Ce operații PDF sunt suportate momentan?"}</summary>
-                        <p>{"20 de operații: Merge, Split, Compress, Delete Pages, Imagini JPG/PNG → PDF, PDF → Imagini PNG, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode, Extract Text UTF-8, Extrage imagini, Redact permanent, Protejează AES-256, Deblochează, Semnează PKCS#7, Verifică semnături X.509 și Flatten AcroForm — plus arhivare ZIP."}</p>
+                        <p>{"23 de operații: Merge, Split, Compress, Delete Pages, Imagini JPG/PNG → PDF, PDF → Imagini PNG, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, PDF/A-2b (ISO 19005-2 + validare), Extract Text UTF-8, Extrage imagini, Redact permanent, Protejează AES-256, Deblochează, Semnează PKCS#7, Verifică semnături X.509 și Flatten — plus arhivare ZIP și previzualizare rezultat."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Funcționează și cu PDF-uri protejate prin parolă?"}</summary>
@@ -2588,7 +3061,10 @@ struct TelemetryReport<'a> {
 }
 
 fn report_telemetry(operation: Operation, status: &'static str, duration_ms: u64) {
-    if matches!(operation, Operation::Inspect | Operation::Unknown) {
+    if matches!(
+        operation,
+        Operation::Inspect | Operation::InspectForms | Operation::Unknown
+    ) {
         return;
     }
     spawn_local(async move {

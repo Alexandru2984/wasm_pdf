@@ -1,9 +1,9 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use js_sys::{Array, Object, Reflect, Uint8Array};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -36,6 +36,11 @@ pub enum Operation {
     Sign,
     VerifySignatures,
     BundleZip,
+    Annotate,
+    InspectForms,
+    FillForm,
+    PdfA,
+    ValidatePdfA,
     Inspect,
     Unknown,
 }
@@ -64,6 +69,11 @@ impl Operation {
             Self::Sign => "sign",
             Self::VerifySignatures => "verify_signatures",
             Self::BundleZip => "bundle_zip",
+            Self::Annotate => "annotate",
+            Self::InspectForms => "inspect_forms",
+            Self::FillForm => "fill_form",
+            Self::PdfA => "pdf_a",
+            Self::ValidatePdfA => "validate_pdf_a",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -92,6 +102,11 @@ impl Operation {
             "sign" => Self::Sign,
             "verify_signatures" => Self::VerifySignatures,
             "bundle_zip" => Self::BundleZip,
+            "annotate" => Self::Annotate,
+            "inspect_forms" => Self::InspectForms,
+            "fill_form" => Self::FillForm,
+            "pdf_a" => Self::PdfA,
+            "validate_pdf_a" => Self::ValidatePdfA,
             "inspect" => Self::Inspect,
             _ => Self::Unknown,
         }
@@ -104,7 +119,7 @@ pub struct PageRange {
     pub end: u32,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct PdfRect {
     pub left: f32,
     pub bottom: f32,
@@ -339,6 +354,92 @@ pub struct SignatureVerificationReport {
     pub signatures: Vec<VerifiedSignature>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AnnotationItem {
+    Text {
+        page: u32,
+        x: f32,
+        y: f32,
+        text: String,
+        font_size: f32,
+        color: [f32; 3],
+        opacity: f32,
+    },
+    Highlight {
+        page: u32,
+        rectangle: PdfRect,
+        color: [f32; 3],
+        opacity: f32,
+    },
+    Rectangle {
+        page: u32,
+        rectangle: PdfRect,
+        stroke_color: [f32; 3],
+        fill_color: Option<[f32; 3]>,
+        line_width: f32,
+        opacity: f32,
+    },
+    Freehand {
+        page: u32,
+        points: Vec<[f32; 2]>,
+        stroke_color: [f32; 3],
+        line_width: f32,
+        opacity: f32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum FormFieldType {
+    Text,
+    Checkbox,
+    Choice,
+    Signature,
+    Other,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct FormFieldInfo {
+    pub name: String,
+    pub field_type: FormFieldType,
+    pub value: String,
+    pub tooltip: Option<String>,
+    pub options: Vec<String>,
+    pub page_number: Option<u32>,
+    pub read_only: bool,
+    pub multiline: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct FormFillOptions {
+    pub values: BTreeMap<String, String>,
+    pub flatten: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct PdfACheckItem {
+    pub id: String,
+    pub label: String,
+    pub passed: bool,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct PdfAValidationReport {
+    pub compliant: bool,
+    pub conformance: String,
+    pub checks: Vec<PdfACheckItem>,
+    pub unembedded_fonts: Vec<String>,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct PdfAConvertOptions {
+    pub title: Option<String>,
+    pub author: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct DocumentInfo {
     pub pdf_version: String,
@@ -461,6 +562,29 @@ pub enum WorkerRequest {
         archive_name: String,
         files: Vec<(String, Uint8Array)>,
     },
+    Annotate {
+        request_id: String,
+        document: Uint8Array,
+        annotations: Vec<AnnotationItem>,
+    },
+    InspectForms {
+        request_id: String,
+        document: Uint8Array,
+    },
+    FillForm {
+        request_id: String,
+        document: Uint8Array,
+        options: FormFillOptions,
+    },
+    PdfA {
+        request_id: String,
+        document: Uint8Array,
+        options: PdfAConvertOptions,
+    },
+    ValidatePdfA {
+        request_id: String,
+        document: Uint8Array,
+    },
     Inspect {
         request_id: String,
         document: Uint8Array,
@@ -491,6 +615,11 @@ impl WorkerRequest {
             | Self::Sign { request_id, .. }
             | Self::VerifySignatures { request_id, .. }
             | Self::BundleZip { request_id, .. }
+            | Self::Annotate { request_id, .. }
+            | Self::InspectForms { request_id, .. }
+            | Self::FillForm { request_id, .. }
+            | Self::PdfA { request_id, .. }
+            | Self::ValidatePdfA { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -518,6 +647,11 @@ impl WorkerRequest {
             Self::Sign { .. } => "sign",
             Self::VerifySignatures { .. } => "verify_signatures",
             Self::BundleZip { .. } => "bundle_zip",
+            Self::Annotate { .. } => "annotate",
+            Self::InspectForms { .. } => "inspect_forms",
+            Self::FillForm { .. } => "fill_form",
+            Self::PdfA { .. } => "pdf_a",
+            Self::ValidatePdfA { .. } => "validate_pdf_a",
             Self::Inspect { .. } => "inspect",
         }
     }
@@ -539,6 +673,9 @@ pub struct OperationOptions {
     pub decrypt_password: Option<String>,
     pub sign: Option<SignOptions>,
     pub trusted_roots_pem: Option<String>,
+    pub annotations: Vec<AnnotationItem>,
+    pub form_fill: Option<FormFillOptions>,
+    pub pdfa: Option<PdfAConvertOptions>,
 }
 
 #[derive(Debug)]
@@ -553,6 +690,18 @@ pub enum WorkerResponse {
     },
     Verified {
         report: SignatureVerificationReport,
+        duration_ms: u64,
+    },
+    FormsInspected {
+        fields: Vec<FormFieldInfo>,
+    },
+    PdfAConverted {
+        files: Vec<WorkerFile>,
+        report: PdfAValidationReport,
+        duration_ms: u64,
+    },
+    PdfAValidated {
+        report: PdfAValidationReport,
         duration_ms: u64,
     },
     Error {
@@ -752,6 +901,29 @@ fn build_security_or_render_request(
             document,
             trusted_roots_pem: options.trusted_roots_pem,
         }),
+        Operation::Annotate => Ok(WorkerRequest::Annotate {
+            request_id,
+            document,
+            annotations: options.annotations,
+        }),
+        Operation::InspectForms => Ok(WorkerRequest::InspectForms {
+            request_id,
+            document,
+        }),
+        Operation::FillForm => Ok(WorkerRequest::FillForm {
+            request_id,
+            document,
+            options: options.form_fill.ok_or("Valorile formularului lipsesc.")?,
+        }),
+        Operation::PdfA => Ok(WorkerRequest::PdfA {
+            request_id,
+            document,
+            options: options.pdfa.unwrap_or_default(),
+        }),
+        Operation::ValidatePdfA => Ok(WorkerRequest::ValidatePdfA {
+            request_id,
+            document,
+        }),
         Operation::Inspect => Ok(WorkerRequest::Inspect {
             request_id,
             document,
@@ -765,6 +937,16 @@ pub async fn read_inspect_request(file: File) -> Result<WorkerRequest, String> {
         .await
         .map_err(|error| format!("Nu am putut citi {}: {error:?}", file.name()))?;
     Ok(WorkerRequest::Inspect {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        document: Uint8Array::new(&buffer),
+    })
+}
+
+pub async fn read_inspect_forms_request(file: File) -> Result<WorkerRequest, String> {
+    let buffer = JsFuture::from(file.array_buffer())
+        .await
+        .map_err(|error| format!("Nu am putut citi {}: {error:?}", file.name()))?;
+    Ok(WorkerRequest::InspectForms {
         request_id: uuid::Uuid::new_v4().to_string(),
         document: Uint8Array::new(&buffer),
     })
@@ -905,37 +1087,11 @@ fn parse_worker_response(data: &JsValue) -> Result<WorkerResponse, String> {
     let duration_ms = get_u64(data, "duration_ms").unwrap_or(0);
 
     match status.as_str() {
-        "success" => {
-            let files_value = Reflect::get(data, &JsValue::from_str("files"))
-                .map_err(|error| format!("Răspuns invalid de la worker: {error:?}"))?;
-            let files_array = Array::from(&files_value);
-            let mut files = Vec::with_capacity(files_array.length() as usize);
-            for item in files_array.iter() {
-                let name = get_string(&item, "name")
-                    .ok_or_else(|| "Fișierul returnat nu are nume.".to_owned())?;
-                let mime_type =
-                    get_string(&item, "mime_type").unwrap_or_else(|| "application/pdf".to_owned());
-                let raw_bytes = Reflect::get(&item, &JsValue::from_str("bytes"))
-                    .map_err(|error| format!("Fișierul returnat nu conține bytes: {error:?}"))?;
-                let bytes = raw_bytes.dyn_into::<Uint8Array>().map_err(|_| {
-                    "Fișierul returnat nu are un buffer Uint8Array valid.".to_owned()
-                })?;
-                let size_bytes = bytes.byte_length();
-                let page_number = get_u64(&item, "page_number").and_then(|n| u32::try_from(n).ok());
-                files.push(WorkerFile {
-                    name,
-                    mime_type,
-                    bytes,
-                    size_bytes,
-                    page_number,
-                });
-            }
-            Ok(WorkerResponse::Success {
-                operation,
-                files,
-                duration_ms,
-            })
-        }
+        "success" => Ok(WorkerResponse::Success {
+            operation,
+            files: parse_worker_files(data)?,
+            duration_ms,
+        }),
         "inspected" => {
             let info_value = Reflect::get(data, &JsValue::from_str("info"))
                 .map_err(|error| format!("Răspuns inspect invalid: {error:?}"))?;
@@ -954,6 +1110,34 @@ fn parse_worker_response(data: &JsValue) -> Result<WorkerResponse, String> {
                 duration_ms,
             })
         }
+        "forms_inspected" => {
+            let fields_value = Reflect::get(data, &JsValue::from_str("fields"))
+                .map_err(|error| format!("Răspuns formulare invalid: {error:?}"))?;
+            let fields = serde_wasm_bindgen::from_value::<Vec<FormFieldInfo>>(fields_value)
+                .map_err(|error| format!("Câmpuri formular invalide: {error}"))?;
+            Ok(WorkerResponse::FormsInspected { fields })
+        }
+        "pdf_a_converted" => {
+            let report_value = Reflect::get(data, &JsValue::from_str("report"))
+                .map_err(|error| format!("Raport PDF/A lipsă: {error:?}"))?;
+            let report = serde_wasm_bindgen::from_value::<PdfAValidationReport>(report_value)
+                .map_err(|error| format!("Raport PDF/A invalid: {error}"))?;
+            Ok(WorkerResponse::PdfAConverted {
+                files: parse_worker_files(data)?,
+                report,
+                duration_ms,
+            })
+        }
+        "pdf_a_validated" => {
+            let report_value = Reflect::get(data, &JsValue::from_str("report"))
+                .map_err(|error| format!("Raport validare PDF/A lipsă: {error:?}"))?;
+            let report = serde_wasm_bindgen::from_value::<PdfAValidationReport>(report_value)
+                .map_err(|error| format!("Raport validare PDF/A invalid: {error}"))?;
+            Ok(WorkerResponse::PdfAValidated {
+                report,
+                duration_ms,
+            })
+        }
         "error" => {
             let message =
                 get_string(data, "message").unwrap_or_else(|| "Procesarea PDF a eșuat.".to_owned());
@@ -965,6 +1149,34 @@ fn parse_worker_response(data: &JsValue) -> Result<WorkerResponse, String> {
         }
         other => Err(format!("Status necunoscut de la worker: {other}")),
     }
+}
+
+fn parse_worker_files(data: &JsValue) -> Result<Vec<WorkerFile>, String> {
+    let files_value = Reflect::get(data, &JsValue::from_str("files"))
+        .map_err(|error| format!("Răspuns invalid de la worker: {error:?}"))?;
+    let files_array = Array::from(&files_value);
+    let mut files = Vec::with_capacity(files_array.length() as usize);
+    for item in files_array.iter() {
+        let name =
+            get_string(&item, "name").ok_or_else(|| "Fișierul returnat nu are nume.".to_owned())?;
+        let mime_type =
+            get_string(&item, "mime_type").unwrap_or_else(|| "application/pdf".to_owned());
+        let raw_bytes = Reflect::get(&item, &JsValue::from_str("bytes"))
+            .map_err(|error| format!("Fișierul returnat nu conține bytes: {error:?}"))?;
+        let bytes = raw_bytes
+            .dyn_into::<Uint8Array>()
+            .map_err(|_| "Fișierul returnat nu are un buffer Uint8Array valid.".to_owned())?;
+        let size_bytes = bytes.byte_length();
+        let page_number = get_u64(&item, "page_number").and_then(|n| u32::try_from(n).ok());
+        files.push(WorkerFile {
+            name,
+            mime_type,
+            bytes,
+            size_bytes,
+            page_number,
+        });
+    }
+    Ok(files)
 }
 
 fn get_string(object: &JsValue, key: &str) -> Option<String> {
@@ -1162,6 +1374,36 @@ fn attach_extended_document_request(
                 set(message, "trusted_roots_pem", &JsValue::from_str(&roots))?;
             }
             Ok(())
+        }
+        WorkerRequest::Annotate {
+            document,
+            annotations,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            let js_items = serde_wasm_bindgen::to_value(&annotations)
+                .map_err(|error| format!("Nu am putut serializa adnotările: {error}"))?;
+            set(message, "annotations", &js_items)
+        }
+        WorkerRequest::InspectForms { document, .. }
+        | WorkerRequest::ValidatePdfA { document, .. } => {
+            attach_document(message, transfer, &document)
+        }
+        WorkerRequest::FillForm {
+            document, options, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            let js_opts = serde_wasm_bindgen::to_value(&options)
+                .map_err(|error| format!("Nu am putut serializa opțiunile de formular: {error}"))?;
+            set(message, "options", &js_opts)
+        }
+        WorkerRequest::PdfA {
+            document, options, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            let js_opts = serde_wasm_bindgen::to_value(&options)
+                .map_err(|error| format!("Nu am putut serializa opțiunile PDF/A: {error}"))?;
+            set(message, "options", &js_opts)
         }
         _ => Ok(()),
     }
