@@ -232,6 +232,9 @@ enum PdfOperation {
     FillForm,
     ValidatePdfA,
     PdfA,
+    Compare,
+    Nup,
+    SetBookmarks,
     Reorder,
     Redact,
     Sign,
@@ -262,6 +265,9 @@ impl PdfOperation {
             Self::FillForm => "fill_form",
             Self::ValidatePdfA => "validate_pdf_a",
             Self::PdfA => "pdf_a",
+            Self::Compare => "compare",
+            Self::Nup => "nup",
+            Self::SetBookmarks => "set_bookmarks",
             Self::Reorder => "reorder",
             Self::Redact => "redact",
             Self::Sign => "sign",
@@ -353,6 +359,9 @@ mod tests {
             "fill_form",
             "pdf_a",
             "validate_pdf_a",
+            "compare",
+            "nup",
+            "set_bookmarks",
         ] {
             let valid = Request::post("/api/v1/telemetry/pdf-operations")
                 .header(header::CONTENT_TYPE, "application/json")

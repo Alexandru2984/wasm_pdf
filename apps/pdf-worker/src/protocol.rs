@@ -1,8 +1,9 @@
 use pdf_engine::{
-    AnnotationItem, CompressOptions, DocumentInfo, EncryptOptions, ExtractedImage, FormFieldInfo,
-    FormFillOptions, ImagesToPdfOptions, MetadataUpdate, PageNumberOptions, PageRange,
-    PdfAConvertOptions, PdfAValidationReport, PdfRect, RedactionRegion, RenderOptions,
-    RenderedPage, SignOptions, SignatureVerificationReport, WatermarkOptions,
+    AnnotationItem, BookmarkEntry, CompareOptions, CompareReport, CompressOptions, DocumentInfo,
+    EncryptOptions, ExtractedImage, FormFieldInfo, FormFillOptions, ImagesToPdfOptions,
+    MetadataUpdate, NupOptions, PageNumberOptions, PageRange, PdfAConvertOptions,
+    PdfAValidationReport, PdfRect, RedactionRegion, RenderOptions, RenderedPage, SignOptions,
+    SignatureVerificationReport, WatermarkOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -183,6 +184,26 @@ pub enum WorkerRequest {
         request_id: String,
         document: serde_bytes::ByteBuf,
     },
+    Compare {
+        protocol_version: u16,
+        request_id: String,
+        documents: Vec<serde_bytes::ByteBuf>,
+        #[serde(default)]
+        options: CompareOptions,
+    },
+    Nup {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        #[serde(default)]
+        options: NupOptions,
+    },
+    SetBookmarks {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        entries: Vec<BookmarkEntry>,
+    },
     Inspect {
         protocol_version: u16,
         request_id: String,
@@ -271,6 +292,15 @@ impl WorkerRequest {
             | Self::ValidatePdfA {
                 protocol_version, ..
             }
+            | Self::Compare {
+                protocol_version, ..
+            }
+            | Self::Nup {
+                protocol_version, ..
+            }
+            | Self::SetBookmarks {
+                protocol_version, ..
+            }
             | Self::Inspect {
                 protocol_version, ..
             } => *protocol_version,
@@ -305,6 +335,9 @@ impl WorkerRequest {
             | Self::FillForm { request_id, .. }
             | Self::PdfA { request_id, .. }
             | Self::ValidatePdfA { request_id, .. }
+            | Self::Compare { request_id, .. }
+            | Self::Nup { request_id, .. }
+            | Self::SetBookmarks { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -337,6 +370,9 @@ impl WorkerRequest {
             Self::FillForm { .. } => Operation::FillForm,
             Self::PdfA { .. } => Operation::PdfA,
             Self::ValidatePdfA { .. } => Operation::ValidatePdfA,
+            Self::Compare { .. } => Operation::Compare,
+            Self::Nup { .. } => Operation::Nup,
+            Self::SetBookmarks { .. } => Operation::SetBookmarks,
             Self::Inspect { .. } => Operation::Inspect,
         }
     }
@@ -371,6 +407,9 @@ pub enum Operation {
     FillForm,
     PdfA,
     ValidatePdfA,
+    Compare,
+    Nup,
+    SetBookmarks,
     Inspect,
     Unknown,
 }
@@ -404,6 +443,9 @@ impl Operation {
             Self::FillForm => "filled-form",
             Self::PdfA => "pdfa-2b",
             Self::ValidatePdfA => "pdfa-report",
+            Self::Compare => "compare",
+            Self::Nup => "nup",
+            Self::SetBookmarks => "bookmarks",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -454,6 +496,14 @@ pub enum WorkerResponse {
         request_id: String,
         operation: Operation,
         report: PdfAValidationReport,
+        duration_ms: u64,
+    },
+    Compared {
+        protocol_version: u16,
+        request_id: String,
+        operation: Operation,
+        files: Vec<WorkerFile>,
+        report: CompareReport,
         duration_ms: u64,
     },
     Error {
@@ -545,6 +595,22 @@ impl WorkerResponse {
             protocol_version: PROTOCOL_VERSION,
             request_id,
             operation: Operation::ValidatePdfA,
+            report,
+            duration_ms,
+        }
+    }
+
+    pub fn compared(
+        request_id: String,
+        files: Vec<WorkerFile>,
+        report: CompareReport,
+        duration_ms: u64,
+    ) -> Self {
+        Self::Compared {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            operation: Operation::Compare,
+            files,
             report,
             duration_ms,
         }
