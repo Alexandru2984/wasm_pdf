@@ -1,6 +1,6 @@
 use gloo::net::http::{Request, Response};
 use gloo::timers::callback::Interval;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
@@ -1075,9 +1075,16 @@ async fn logout(csrf_token: &str) -> Result<(), String> {
     parse_empty(response).await
 }
 
+fn webauthn_options(options: &Value) -> Result<JsValue, String> {
+    // WebAuthn consumes nested JavaScript objects. The default serializer
+    // represents serde_json maps as JS Map instances, which lack these fields.
+    options
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|error| format!("Opțiuni WebAuthn invalide: {error}"))
+}
+
 async fn finish_browser_mfa(challenge: &MfaChallenge) -> Result<AuthSession, String> {
-    let options = serde_wasm_bindgen::to_value(&challenge.public_key)
-        .map_err(|error| format!("Opțiuni WebAuthn invalide: {error}"))?;
+    let options = webauthn_options(&challenge.public_key)?;
     let credential = get_credential(options)
         .await
         .map_err(|error| js_error(&error))?;
@@ -1096,8 +1103,7 @@ async fn finish_browser_mfa(challenge: &MfaChallenge) -> Result<AuthSession, Str
 async fn enroll_passkey(token: &str, body: &Value) -> Result<Vec<String>, String> {
     let start: PasskeyRegistrationChallenge =
         authorized_json("POST", "/api/v1/auth/passkeys/register/start", token, body).await?;
-    let options = serde_wasm_bindgen::to_value(&start.public_key)
-        .map_err(|error| format!("Opțiuni WebAuthn invalide: {error}"))?;
+    let options = webauthn_options(&start.public_key)?;
     let credential = create_credential(options)
         .await
         .map_err(|error| js_error(&error))?;
