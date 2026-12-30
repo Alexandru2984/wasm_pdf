@@ -10,8 +10,9 @@ use auth::{AuthPanel, AuthSession};
 use gloo::events::EventListener;
 use gloo::net::http::Request;
 use panels::{
-    AnnotatePanel, DecryptPanel, EncryptPanel, FillFormPanel, OutputPdfPreviewer, PdfAPanel,
-    PdfAReportPanel, RenderPagesPanel, SignPanel, VerifyInputPanel, VerifyReportPanel,
+    AnnotatePanel, BookmarksPanel, ComparePanel, CompareReportPanel, DecryptPanel, EncryptPanel,
+    FillFormPanel, NupPanel, OutputPdfPreviewer, PdfAPanel, PdfAReportPanel, RenderPagesPanel,
+    SignPanel, VerifyInputPanel, VerifyReportPanel,
 };
 use seo::{
     TOOLS, initial_operation_from_location, operation_from_path, seo_for, sync_head_and_url,
@@ -27,21 +28,25 @@ use web_sys::{
     InputEvent, MouseEvent, Url,
 };
 use worker::{
-    AnnotationItem, CompressOptions, DocumentInfo, EncryptOptions, FormFieldInfo, FormFillOptions,
-    ImagePageSize, ImagesToPdfOptions, MetadataUpdate, Operation, OperationOptions,
-    PageNumberOptions, PageNumberPosition, PageRange, PdfAConvertOptions, PdfAValidationReport,
-    PdfPermissions, PdfRect, RedactionRegion, RenderOptions, SignOptions,
-    SignatureVerificationReport, VisibleSignatureStamp, WatermarkOptions, WorkerResponse,
+    AnnotationItem, BookmarkEntry, CompareOptions, CompareReport, CompressOptions, DocumentInfo,
+    EncryptOptions, FormFieldInfo, FormFillOptions, ImagePageSize, ImagesToPdfOptions,
+    MetadataUpdate, NupOptions, Operation, OperationOptions, PageNumberOptions, PageNumberPosition,
+    PageRange, PdfAConvertOptions, PdfAValidationReport, PdfPermissions, PdfRect, RedactionRegion,
+    RenderOptions, SignOptions, SignatureVerificationReport, VisibleSignatureStamp,
+    WatermarkOptions, WorkerResponse,
 };
 use yew::prelude::*;
 
 const MAX_WATERMARK_CHARS: usize = 256;
 
-const CHAIN_TARGETS: [(Operation, &str); 14] = [
+const CHAIN_TARGETS: [(Operation, &str); 17] = [
     (Operation::Compress, "Compress"),
     (Operation::Annotate, "Adnotează"),
     (Operation::FillForm, "Formulare"),
     (Operation::PdfA, "PDF/A-2b"),
+    (Operation::Nup, "N-Up"),
+    (Operation::SetBookmarks, "Semne de carte"),
+    (Operation::Compare, "Compară"),
     (Operation::Watermark, "Watermark"),
     (Operation::PageNumbers, "Numerotare"),
     (Operation::Redact, "Redact"),
@@ -135,6 +140,20 @@ fn app() -> Html {
     let pdfa_title = use_state(String::new);
     let pdfa_author = use_state(String::new);
     let pdfa_report = use_state(|| None::<(PdfAValidationReport, u64)>);
+    let compare_options = use_state(|| CompareOptions {
+        dpi: 108.0,
+        threshold: 8,
+    });
+    let compare_report = use_state(|| None::<(CompareReport, [String; 2], u64)>);
+    let nup_options = use_state(|| NupOptions {
+        columns: 2,
+        rows: 1,
+        width: 842.0,
+        height: 595.0,
+        margin: 18.0,
+        gap: 12.0,
+    });
+    let bookmark_text = use_state(String::new);
     let output_preview = use_state(|| None::<(File, String, u32, u32)>);
     let output_preview_url = use_state(|| None::<String>);
     let output_preview_loading = use_state(|| false);
@@ -522,6 +541,7 @@ fn app() -> Html {
         let form_fields = form_fields.clone();
         let form_values = form_values.clone();
         let pdfa_report = pdfa_report.clone();
+        let compare_report = compare_report.clone();
         let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let error = error.clone();
@@ -543,6 +563,7 @@ fn app() -> Html {
             form_values.set(BTreeMap::new());
             verify_report.set(None);
             pdfa_report.set(None);
+            compare_report.set(None);
             output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
@@ -572,6 +593,7 @@ fn app() -> Html {
         let form_fields = form_fields.clone();
         let form_values = form_values.clone();
         let pdfa_report = pdfa_report.clone();
+        let compare_report = compare_report.clone();
         let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let error = error.clone();
@@ -593,6 +615,7 @@ fn app() -> Html {
             form_values.set(BTreeMap::new());
             verify_report.set(None);
             pdfa_report.set(None);
+            compare_report.set(None);
             output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
@@ -664,6 +687,7 @@ fn app() -> Html {
         let process_summary = process_summary.clone();
         let verify_report = verify_report.clone();
         let pdfa_report = pdfa_report.clone();
+        let compare_report = compare_report.clone();
         let output_preview = output_preview.clone();
         Callback::from(move |incoming: Vec<File>| {
             let is_images_mode = *operation == Operation::ImagesToPdf;
@@ -686,9 +710,19 @@ fn app() -> Html {
                 error.set(Some(message.to_owned()));
                 return;
             }
-            if matches!(*operation, Operation::Merge | Operation::ImagesToPdf) {
+            if matches!(
+                *operation,
+                Operation::Merge | Operation::ImagesToPdf | Operation::Compare
+            ) {
                 let mut combined = (*files).clone();
                 combined.extend(accepted);
+                if *operation == Operation::Compare && combined.len() > 2 {
+                    error.set(Some(
+                        "Comparația acceptă exact două PDF-uri. Elimină un fișier din listă."
+                            .to_owned(),
+                    ));
+                    return;
+                }
                 files.set(combined);
             } else {
                 files.set(accepted.into_iter().take(1).collect());
@@ -697,6 +731,7 @@ fn app() -> Html {
             process_summary.set(None);
             verify_report.set(None);
             pdfa_report.set(None);
+            compare_report.set(None);
             output_preview.set(None);
             revoke_downloads(&downloads);
             downloads.set(Vec::new());
@@ -835,10 +870,14 @@ fn app() -> Html {
         let form_fields = form_fields.clone();
         let form_values = form_values.clone();
         let form_flatten = form_flatten.clone();
+        let compare_options = compare_options.clone();
+        let nup_options = nup_options.clone();
+        let bookmark_text = bookmark_text.clone();
         let pdfa_validate_only = pdfa_validate_only.clone();
         let pdfa_title = pdfa_title.clone();
         let pdfa_author = pdfa_author.clone();
         let pdfa_report = pdfa_report.clone();
+        let compare_report = compare_report.clone();
         let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let busy = busy.clone();
@@ -855,8 +894,16 @@ fn app() -> Html {
                 error.set(Some("Selectează cel puțin un fișier.".to_owned()));
                 return;
             }
-            if !matches!(current_operation, Operation::Merge | Operation::ImagesToPdf)
-                && selected_files.len() != 1
+            if current_operation == Operation::Compare && selected_files.len() != 2 {
+                error.set(Some(
+                    "Selectează exact două PDF-uri, în ordinea original / revizuit.".to_owned(),
+                ));
+                return;
+            }
+            if !matches!(
+                current_operation,
+                Operation::Merge | Operation::ImagesToPdf | Operation::Compare
+            ) && selected_files.len() != 1
             {
                 error.set(Some("Operația acceptă exact un fișier PDF.".to_owned()));
                 return;
@@ -1066,6 +1113,21 @@ fn app() -> Html {
                 title: non_empty(&pdfa_title),
                 author: non_empty(&pdfa_author),
             });
+            let compare = (current_operation == Operation::Compare).then_some(*compare_options);
+            let comparison_names =
+                compare.map(|_| [selected_files[0].name(), selected_files[1].name()]);
+            let nup = (current_operation == Operation::Nup).then_some(*nup_options);
+            let bookmarks = if current_operation == Operation::SetBookmarks {
+                match parse_bookmarks(&bookmark_text) {
+                    Ok(entries) => entries,
+                    Err(message) => {
+                        error.set(Some(message));
+                        return;
+                    }
+                }
+            } else {
+                Vec::new()
+            };
             let input_bytes = total_file_bytes(&selected_files);
 
             busy.set(true);
@@ -1073,6 +1135,7 @@ fn app() -> Html {
             process_summary.set(None);
             verify_report.set(None);
             pdfa_report.set(None);
+            compare_report.set(None);
             output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
@@ -1085,6 +1148,7 @@ fn app() -> Html {
             let process_summary = process_summary.clone();
             let verify_report = verify_report.clone();
             let pdfa_report = pdfa_report.clone();
+            let compare_report = compare_report.clone();
             spawn_local(async move {
                 let request = match worker::read_request(
                     effective_operation,
@@ -1108,6 +1172,9 @@ fn app() -> Html {
                         annotations: ann_items,
                         form_fill,
                         pdfa,
+                        compare,
+                        nup,
+                        bookmarks,
                     },
                 )
                 .await
@@ -1163,6 +1230,33 @@ fn app() -> Html {
                         }) => {
                             verify_report.set(Some((report, duration_ms)));
                             report_telemetry(Operation::VerifySignatures, "success", duration_ms);
+                        }
+                        Ok(WorkerResponse::Compared {
+                            files,
+                            report,
+                            duration_ms,
+                        }) => {
+                            let output = files
+                                .into_iter()
+                                .filter_map(|file| match file.into_download() {
+                                    Ok(file) => Some(file),
+                                    Err(message) => {
+                                        callback_error.set(Some(message));
+                                        None
+                                    }
+                                })
+                                .collect::<Vec<_>>();
+                            let output_bytes = output.iter().map(|file| file.size_bytes).sum();
+                            process_summary.set(Some(ProcessSummary {
+                                duration_ms,
+                                input_bytes,
+                                output_bytes,
+                            }));
+                            downloads.set(output);
+                            if let Some(names) = &comparison_names {
+                                compare_report.set(Some((report, names.clone(), duration_ms)));
+                            }
+                            report_telemetry(Operation::Compare, "success", duration_ms);
                         }
                         Ok(WorkerResponse::PdfAConverted {
                             files,
@@ -1305,13 +1399,16 @@ fn app() -> Html {
     let is_annotate = *operation == Operation::Annotate;
     let is_fill_form = *operation == Operation::FillForm;
     let is_pdfa = *operation == Operation::PdfA;
+    let is_compare = *operation == Operation::Compare;
+    let is_nup = *operation == Operation::Nup;
+    let is_bookmarks = *operation == Operation::SetBookmarks;
     let is_flatten = *operation == Operation::Flatten;
     let is_compress = *operation == Operation::Compress;
     let is_delete_pages = *operation == Operation::DeletePages;
     let is_images_to_pdf = *operation == Operation::ImagesToPdf;
     let is_page_numbers = *operation == Operation::PageNumbers;
     let is_metadata = *operation == Operation::UpdateMetadata;
-    let accepts_multiple = is_merge || is_images_to_pdf;
+    let accepts_multiple = is_merge || is_images_to_pdf || is_compare;
     let uses_page_ranges = is_split
         || is_delete_pages
         || is_rotate
@@ -1448,6 +1545,8 @@ fn app() -> Html {
                         <strong>
                             {if is_images_to_pdf {
                                 "Trage imagini JPEG/PNG aici sau click pentru selectare"
+                            } else if is_compare {
+                                "Selectează PDF-ul original și versiunea revizuită"
                             } else if is_merge {
                                 "Trage PDF-urile aici sau click pentru selectare"
                             } else {
@@ -1522,7 +1621,11 @@ fn app() -> Html {
                                 html! {
                                     <li class="queue-item">
                                         <span class="queue-meta">
-                                            <strong>{file.name()}</strong>
+                                            <strong>{if is_compare {
+                                                format!("{} · {}", if index == 0 { "A · Original" } else { "B · Revizuit" }, file.name())
+                                            } else {
+                                                file.name()
+                                            }}</strong>
                                             <small>{format_bytes(file_size_u64(file))}</small>
                                         </span>
                                         <span class="queue-controls">
@@ -2504,6 +2607,26 @@ fn app() -> Html {
                     />
                 }
 
+                if is_compare {
+                    <ComparePanel options={*compare_options} disabled={*busy} on_change={{
+                        let compare_options = compare_options.clone();
+                        Callback::from(move |options| compare_options.set(options))
+                    }} />
+                }
+                if is_nup {
+                    <NupPanel options={*nup_options} disabled={*busy} on_change={{
+                        let nup_options = nup_options.clone();
+                        Callback::from(move |options| nup_options.set(options))
+                    }} />
+                }
+                if is_bookmarks {
+                    <BookmarksPanel text={(*bookmark_text).clone()} disabled={*busy}
+                        page_count={doc_info.as_ref().map(|info| info.page_count)}
+                        on_change={{
+                            let bookmark_text = bookmark_text.clone();
+                            Callback::from(move |text| bookmark_text.set(text))
+                        }} />
+                }
                 if is_pdfa {
                     <PdfAPanel
                         validate_only={*pdfa_validate_only}
@@ -2531,10 +2654,12 @@ fn app() -> Html {
                     </div>
                 }
 
-                <button class="process-button" onclick={on_process} disabled={*busy || files.is_empty()}>
+                <button class="process-button" onclick={on_process} disabled={*busy || files.is_empty() || (is_compare && files.len() != 2)}>
                     if *busy {
                         <span class="spinner" aria-hidden="true"></span>
                         {"Procesez în worker…"}
+                    } else if is_bookmarks && bookmark_text.trim().is_empty() {
+                        {"Elimină semnele de carte"}
                     } else if is_pdfa && *pdfa_validate_only {
                         {"Validează conformitate PDF/A-2b"}
                     } else {
@@ -2554,6 +2679,9 @@ fn app() -> Html {
                     <PdfAReportPanel report={report.clone()} duration_ms={*duration_ms} />
                 }
 
+                if is_compare && let Some((report, names, duration_ms)) = &*compare_report {
+                    <CompareReportPanel report={report.clone()} names={names.clone()} duration_ms={*duration_ms} />
+                }
                 if !downloads.is_empty() {
                     <div class="results" aria-live="polite">
                         <div class="results-header">
@@ -2594,6 +2722,9 @@ fn app() -> Html {
                                             <span aria-hidden="true">{"↓"}</span>
                                         </span>
                                     </a>
+                                    if is_compare && file.name.starts_with("diff-page-") {
+                                        <img class="output-preview-img" src={file.url.clone()} alt={file.name.clone()} loading="lazy" />
+                                    }
                                     if let Some(pdf_file) = file.chain_pdf.clone() {
                                         <div class="chain-bar">
                                             <button
@@ -2681,7 +2812,7 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Zero upload de documente"}</h3>
-                        <p>{"Conținutul PDF, formularele, parolele și cheile de semnare nu părăsesc browserul. 23 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
+                        <p>{"Conținutul PDF, formularele, parolele și cheile de semnare nu părăsesc browserul. 26 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
                     </article>
                     <article class="feature-card">
                         <h3>{"Randare locală & previzualizare rezultat"}</h3>
@@ -2695,7 +2826,7 @@ fn app() -> Html {
                     </details>
                     <details class="faq-item">
                         <summary>{"Ce operații PDF sunt suportate momentan?"}</summary>
-                        <p>{"23 de operații: Merge, Split, Compress, Delete Pages, Imagini JPG/PNG → PDF, PDF → Imagini PNG, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, PDF/A-2b (ISO 19005-2 + validare), Extract Text UTF-8, Extrage imagini, Redact permanent, Protejează AES-256, Deblochează, Semnează PKCS#7, Verifică semnături X.509 și Flatten — plus arhivare ZIP și previzualizare rezultat."}</p>
+                        <p>{"26 de operații: Merge, Split, Compress, Delete Pages, Imagini JPG/PNG → PDF, PDF → Imagini PNG, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, PDF/A-2b (ISO 19005-2 + validare), Comparare vizuală, N-Up vectorial, Semne de carte, Extract Text UTF-8, Extrage imagini, Redact permanent, Protejează AES-256, Deblochează, Semnează PKCS#7, Verifică semnături X.509 și Flatten — plus arhivare ZIP și previzualizare rezultat."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Funcționează și cu PDF-uri protejate prin parolă?"}</summary>
@@ -2736,6 +2867,39 @@ impl worker::WorkerFile {
             raw_file,
         })
     }
+}
+
+fn parse_bookmarks(text: &str) -> Result<Vec<BookmarkEntry>, String> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(index, line)| {
+            let invalid = || {
+                format!(
+                    "Linia {}: folosește formatul nivel | pagină | titlu.",
+                    index + 1
+                )
+            };
+            let mut fields = line.splitn(3, '|').map(str::trim);
+            let depth = fields
+                .next()
+                .and_then(|value| value.parse::<u8>().ok())
+                .ok_or_else(invalid)?;
+            let page = fields
+                .next()
+                .and_then(|value| value.parse::<u32>().ok())
+                .ok_or_else(invalid)?;
+            let title = fields
+                .next()
+                .filter(|title| !title.is_empty())
+                .ok_or_else(invalid)?;
+            Ok(BookmarkEntry {
+                title: title.to_owned(),
+                page,
+                depth,
+            })
+        })
+        .collect()
 }
 
 fn is_pdf_file(file: &File) -> bool {
@@ -3089,6 +3253,28 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_bookmark_titles_and_levels() {
+        assert_eq!(
+            parse_bookmarks("0 | 1 | Introducere\n\n1 | 2 | Titlu | Detalii").unwrap(),
+            vec![
+                BookmarkEntry {
+                    depth: 0,
+                    page: 1,
+                    title: "Introducere".to_owned()
+                },
+                BookmarkEntry {
+                    depth: 1,
+                    page: 2,
+                    title: "Titlu | Detalii".to_owned()
+                },
+            ]
+        );
+        assert!(parse_bookmarks("0 | x | Invalid").is_err());
+        assert!(parse_bookmarks("0 | 1 | ").is_err());
+        assert!(parse_bookmarks("").unwrap().is_empty());
+    }
 
     #[test]
     fn parses_valid_and_rejects_invalid_ranges() {

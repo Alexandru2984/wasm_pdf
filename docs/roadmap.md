@@ -30,6 +30,9 @@ adnotare vectorială (text Unicode, highlight `/BM /Multiply`, dreptunghi și
 desen/semnătură la mână liberă), inspectare și completare interactivă de
 formulare AcroForm (cu regenerare `/AP /N` Unicode și flatten opțional),
 randare CPU în Rust pur (`hayro`) și previzualizare live a PDF-ului rezultat.
+Sunt livrate și comparația vizuală locală a două PDF-uri cu raport și PNG-uri
+de diferențe, N-Up vectorial pentru tipărire și înlocuirea semnelor de carte
+ierarhice Unicode cu destinații locale.
 
 Fiecare operație necesită corpus de documente, teste pentru obiecte indirecte,
 pagini moștenite, fonturi, imagini, formulare, documente corupte și limite de
