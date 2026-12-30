@@ -63,7 +63,8 @@ la interfață până la motorul PDF și observabilitate.
   posibil;
 - CI pentru format, Clippy, teste native (`pdf-engine`, `pdf-worker`,
   `frontend`, `backend`), ținte WASM, configurații, CSP renderer, smoke tests
-  pe containerul frontend (SEO, CSP, MIME WASM) și scanare imagini;
+  pe containerul frontend (SEO, CSP, MIME WASM), teste browser E2E cu
+  WebAuthn real și PostgreSQL izolat, plus scanare imagini;
 - CD către GitHub Container Registry și rollout VPS atomic prin SSH, cu host
   key pinning, backup pre-deploy, health-check și rollback automat;
 - backup-uri PostgreSQL criptate în flux cu `age`, upload R2/S3 și verificare
@@ -155,6 +156,26 @@ Motorul PDF este independent de browser; testele native construiesc documente
 de probă și verifică numărul, ordinea și textul paginilor după Merge/Split.
 Build-ul de producție al frontend-ului instalează versiunile fixate de
 `wasm-pack` și Trunk în [Dockerfile](docker/frontend/Dockerfile).
+
+Testele E2E rulează frontend-ul și backend-ul din imagini Docker, cu PostgreSQL
+temporar, migrații separate și rol de runtime cu privilegii limitate. Sunt
+necesare Node.js 22+, Chrome (`BROWSER_BIN` permite selectarea executabilului),
+Docker Compose, jq, curl, qpdf și Poppler (`pdftotext`).
+
+```bash
+docker build -f docker/frontend/Dockerfile -t wasm-pdf-frontend:ci .
+docker build -f docker/backend/Dockerfile -t wasm-pdf-backend:ci .
+scripts/test-browser-e2e.sh
+```
+
+Suita verifică procesarea PDF în WASM, descărcările PNG/ZIP, N-Up, semnele de
+carte Unicode și telemetria fără upload de documente. Folosește authenticatorul
+virtual din [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/tot/WebAuthn/)
+pentru înregistrarea și autentificarea prin passkey, împreună cu teste API
+negative pentru autorizare, CSRF, replay, coduri de backup, revocarea
+sesiunilor și rate limiting. Conturile și secretele de test sunt generate
+la fiecare rulare, iar containerele, volumele și profilul Chrome sunt temporare.
+Suita rulează și în jobul CI `Build frontend image`.
 
 ## API backend
 

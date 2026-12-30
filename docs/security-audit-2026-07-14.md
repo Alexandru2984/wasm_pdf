@@ -76,8 +76,12 @@ or explicit operational decisions remain:
 
 1. An independent penetration test has not been performed. Run one before a
    broad public launch or before storing valuable customer data.
-2. Full browser E2E for WebAuthn with a virtual authenticator is still pending.
-   Server-side origin, RP, expiry, replay and credential checks are present.
+2. Full browser E2E for WebAuthn with a virtual authenticator was pending at
+   the time of this audit. **Update 2026-12-31:** the browser suite now exercises
+   enrollment, sign-in, challenge/account/session binding, invalid origin,
+   replay, concurrent backup-code consumption and session rotation. It also
+   covers negative authorization against an isolated PostgreSQL runtime service.
+   Run `scripts/test-browser-e2e.sh` against the built images.
 3. Registration creates an initial session before email ownership is verified.
    This is acceptable for the current optional, local-only account experience,
    but future history, billing, sharing, AI or privileged actions must require

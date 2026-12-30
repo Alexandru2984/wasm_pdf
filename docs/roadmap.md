@@ -46,8 +46,8 @@ nu prin înlocuirea arbitrară a lui `lopdf`.
 - sesiuni server-side cu cookie `Secure`, `HttpOnly`, `SameSite` și protecție
   CSRF, plus JWT cu durată scurtă — livrat;
 - WebAuthn/passkeys cu verificarea origin/RP ID, challenge server-side și
-  protecție anti-replay — backend și UI livrate; browser E2E cu authenticator
-  virtual rămâne;
+  protecție anti-replay — backend și UI livrate, inclusiv browser E2E real
+  cu authenticator virtual Chrome;
 - coduri de backup generate criptografic, afișate o singură dată, stocate numai
   sub formă de hash și consumate tranzacțional — backend livrat;
 - rate limiting distribuit pe identitate, IP/sesiune și categorie de endpoint
@@ -59,7 +59,11 @@ nu prin înlocuirea arbitrară a lui `lopdf`.
   end-to-end — livrate;
 - rol PostgreSQL de runtime separat de owner/migrator, retenție în loturi și
   metrici de mentenanță — livrate;
-- testele complete de autorizare negative și browser E2E WebAuthn.
+- teste de autorizare negative și browser E2E WebAuthn — livrate pentru
+  cookie-uri/CSRF, separarea conturilor și a sesiunilor, înregistrare și login
+  passkey, origin invalid, replay, consumul concurent al codurilor de backup,
+  rotație/revocare sesiuni, schimbare parolă, MFA, ștergere cont și rate limiting
+  distribuit. Suita rulează cu PostgreSQL real în CI, în jobul frontend.
 
 Înainte de implementare se fixează threat model-ul, schema de tenancy și
 politicile de retenție. Endpoint-urile de identitate nu vor fi amestecate cu
