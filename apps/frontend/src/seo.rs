@@ -13,7 +13,7 @@ pub struct ToolSeo {
     pub action_label: &'static str,
 }
 
-pub const TOOLS: [ToolSeo; 23] = [
+pub const TOOLS: [ToolSeo; 26] = [
     ToolSeo {
         operation: Operation::Merge,
         path: "/merge",
@@ -213,6 +213,33 @@ pub const TOOLS: [ToolSeo; 23] = [
         action_label: "Convertește în PDF/A-2b",
     },
     ToolSeo {
+        operation: Operation::Compare,
+        path: "/compare",
+        nav_label: "Compară",
+        option_label: "Compară PDF — diferențe vizuale",
+        title: "Compară două PDF-uri vizual local · PDF Editor Rust/WASM",
+        description: "Compară două PDF-uri pagină cu pagină în browser, cu raport de pixeli modificați și imagini PNG colorate pentru diferențe, fără upload.",
+        action_label: "Compară documentele",
+    },
+    ToolSeo {
+        operation: Operation::Nup,
+        path: "/n-up",
+        nav_label: "N-Up",
+        option_label: "N-Up — mai multe pagini pe foaie",
+        title: "Așază mai multe pagini PDF pe o foaie local · PDF Editor Rust/WASM",
+        description: "Așază pagini PDF într-o grilă vectorială pentru tipărire pe foi A4 sau Letter, cu margini și spațiere configurabile, local în browser.",
+        action_label: "Creează PDF N-Up",
+    },
+    ToolSeo {
+        operation: Operation::SetBookmarks,
+        path: "/bookmarks",
+        nav_label: "Semne de carte",
+        option_label: "Semne de carte — cuprins PDF",
+        title: "Creează semne de carte și cuprins PDF local · PDF Editor Rust/WASM",
+        description: "Creează, înlocuiește sau elimină semne de carte PDF ierarhice, cu titluri Unicode și destinații de pagină, direct în browser prin WASM.",
+        action_label: "Salvează semnele de carte",
+    },
+    ToolSeo {
         operation: Operation::Flatten,
         path: "/flatten",
         nav_label: "Flatten",
@@ -225,7 +252,7 @@ pub const TOOLS: [ToolSeo; 23] = [
 
 pub const HOME_TITLE: &str =
     "PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser";
-pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 23 de instrumente locale — Merge, Split, Compress, Adnotări, Formulare, Imagini ↔ PDF, Watermark, Redact, AES-256, PKCS#7, PDF/A-2b și Flatten.";
+pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 26 de instrumente locale — Merge, Split, Compress, Adnotări, Formulare, Imagini ↔ PDF, Watermark, Redact, AES-256, PKCS#7, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte și Flatten.";
 
 pub fn seo_for(operation: Operation) -> ToolSeo {
     TOOLS
@@ -342,7 +369,7 @@ mod tests {
             assert!(tool.description.chars().count() >= 70);
             assert!(tool.description.chars().count() <= 170);
         }
-        assert_eq!(unique_paths.len(), 23);
+        assert_eq!(unique_paths.len(), 26);
         assert_eq!(operation_from_path("/"), Operation::Merge);
         assert_eq!(operation_from_path("/unknown-route"), Operation::Merge);
     }

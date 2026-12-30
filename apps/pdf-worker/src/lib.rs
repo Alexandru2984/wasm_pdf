@@ -3,11 +3,11 @@
 mod protocol;
 
 use pdf_engine::{
-    Error as EngineError, ZipFileEntry, annotate, compress, convert_to_pdfa2b, create_zip, crop,
-    decrypt_pdf, delete_pages, encrypt_pdf, extract_images, extract_text, fill_form, flatten,
-    images_to_pdf, inspect, inspect_form_fields, merge, page_numbers, redact, render_pages,
-    reorder, rotate, sign_pdf, split, update_metadata, validate_pdfa2b, verify_signatures,
-    watermark,
+    Error as EngineError, ZipFileEntry, annotate, compare_pdfs, compress, convert_to_pdfa2b,
+    create_zip, crop, decrypt_pdf, delete_pages, encrypt_pdf, extract_images, extract_text,
+    fill_form, flatten, images_to_pdf, inspect, inspect_form_fields, merge, nup, page_numbers,
+    redact, render_pages, reorder, rotate, set_bookmarks, sign_pdf, split, update_metadata,
+    validate_pdfa2b, verify_signatures, watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -76,6 +76,29 @@ fn try_process_specialized(
     elapsed: &impl Fn() -> u64,
 ) -> Option<WorkerResponse> {
     match request {
+        WorkerRequest::Compare {
+            documents, options, ..
+        } => Some(match documents.as_slice() {
+            [first, second] => match compare_pdfs(first, second, options) {
+                Ok(result) => WorkerResponse::compared(
+                    request_id.to_owned(),
+                    WorkerFile::rendered_pages(result.diff_images),
+                    result.report,
+                    elapsed(),
+                ),
+                Err(error) => {
+                    engine_error_response(request_id.to_owned(), operation, &error, elapsed())
+                }
+            },
+            _ => engine_error_response(
+                request_id.to_owned(),
+                operation,
+                &EngineError::CompareFailed {
+                    reason: "comparison requires exactly two PDFs".to_owned(),
+                },
+                elapsed(),
+            ),
+        }),
         WorkerRequest::Inspect { document, .. } => Some(match inspect(document) {
             Ok(info) => WorkerResponse::inspected(request_id.to_owned(), info, elapsed()),
             Err(error) => {
@@ -219,7 +242,14 @@ fn execute_transform(
         WorkerRequest::FillForm {
             document, options, ..
         } => single_pdf(operation, fill_form(&document, &options)),
+        WorkerRequest::Nup {
+            document, options, ..
+        } => single_pdf(operation, nup(&document, &options)),
+        WorkerRequest::SetBookmarks {
+            document, entries, ..
+        } => single_pdf(operation, set_bookmarks(&document, &entries)),
         WorkerRequest::Inspect { .. }
+        | WorkerRequest::Compare { .. }
         | WorkerRequest::InspectForms { .. }
         | WorkerRequest::VerifySignatures { .. }
         | WorkerRequest::PdfA { .. }
@@ -946,6 +976,87 @@ mod tests {
                 assert!(report.compliant);
             }
             other => panic!("expected pdfa_validated, got {other:?}"),
+        }
+    }
+    #[test]
+    fn compares_and_imposes_pages_over_worker_protocol() {
+        let first = sample_pdf(&["Original", "Unchanged"]);
+        let second = sample_pdf(&["Revised", "Unchanged"]);
+        match process_request(
+            WorkerRequest::Compare {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-compare".to_owned(),
+                documents: vec![ByteBuf::from(first.clone()), ByteBuf::from(second)],
+                options: pdf_engine::CompareOptions::default(),
+            },
+            || 9,
+        ) {
+            WorkerResponse::Compared {
+                operation,
+                files,
+                report,
+                ..
+            } => {
+                assert_eq!(operation, Operation::Compare);
+                assert_eq!(report.changed_pages, 1);
+                assert_eq!(files.len(), 2);
+                assert_eq!(files[0].name, "diff-page-1.png");
+                assert_eq!(files[0].mime_type, "image/png");
+                assert_eq!(files[0].page_number, Some(1));
+            }
+            other => panic!("expected comparison report, got {other:?}"),
+        }
+        assert!(matches!(
+            process_request(WorkerRequest::Compare {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-count".to_owned(),
+                documents: vec![ByteBuf::from(first.clone())],
+                options: pdf_engine::CompareOptions::default(),
+            }, || 1),
+            WorkerResponse::Error { ref code, .. } if code == "compare_failed"
+        ));
+        let imposed = match process_request(
+            WorkerRequest::Nup {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-nup".to_owned(),
+                document: ByteBuf::from(first),
+                options: pdf_engine::NupOptions::default(),
+            },
+            || 4,
+        ) {
+            WorkerResponse::Success {
+                operation,
+                mut files,
+                ..
+            } => {
+                assert_eq!(operation, Operation::Nup);
+                assert_eq!(files[0].name, "nup-1.pdf");
+                assert_eq!(inspect(&files[0].bytes).unwrap().page_count, 1);
+                files.remove(0).bytes
+            }
+            other => panic!("expected N-Up output, got {other:?}"),
+        };
+        match process_request(
+            WorkerRequest::SetBookmarks {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: "req-bookmarks".to_owned(),
+                document: ByteBuf::from(imposed),
+                entries: vec![pdf_engine::BookmarkEntry {
+                    title: "Cuprins".to_owned(),
+                    page: 1,
+                    depth: 0,
+                }],
+            },
+            || 3,
+        ) {
+            WorkerResponse::Success {
+                operation, files, ..
+            } => {
+                assert_eq!(operation, Operation::SetBookmarks);
+                assert_eq!(files[0].name, "bookmarks-1.pdf");
+                assert_eq!(inspect(&files[0].bytes).unwrap().page_count, 1);
+            }
+            other => panic!("expected bookmarks output, got {other:?}"),
         }
     }
 }

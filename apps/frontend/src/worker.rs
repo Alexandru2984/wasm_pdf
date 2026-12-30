@@ -41,6 +41,9 @@ pub enum Operation {
     FillForm,
     PdfA,
     ValidatePdfA,
+    Compare,
+    Nup,
+    SetBookmarks,
     Inspect,
     Unknown,
 }
@@ -74,6 +77,9 @@ impl Operation {
             Self::FillForm => "fill_form",
             Self::PdfA => "pdf_a",
             Self::ValidatePdfA => "validate_pdf_a",
+            Self::Compare => "compare",
+            Self::Nup => "nup",
+            Self::SetBookmarks => "set_bookmarks",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -107,6 +113,9 @@ impl Operation {
             "fill_form" => Self::FillForm,
             "pdf_a" => Self::PdfA,
             "validate_pdf_a" => Self::ValidatePdfA,
+            "compare" => Self::Compare,
+            "nup" => Self::Nup,
+            "set_bookmarks" => Self::SetBookmarks,
             "inspect" => Self::Inspect,
             _ => Self::Unknown,
         }
@@ -440,6 +449,58 @@ pub struct PdfAConvertOptions {
     pub author: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct CompareOptions {
+    pub dpi: f32,
+    pub threshold: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct NupOptions {
+    pub columns: u8,
+    pub rows: u8,
+    pub width: f32,
+    pub height: f32,
+    pub margin: f32,
+    pub gap: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BookmarkEntry {
+    pub title: String,
+    pub page: u32,
+    pub depth: u8,
+}
+
+/// Visual difference metrics for one page index.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct ComparePageSummary {
+    pub page_number: u32,
+    pub present_in_first: bool,
+    pub present_in_second: bool,
+    pub dimensions_changed: bool,
+    pub width: u32,
+    pub height: u32,
+    pub changed_pixels: u64,
+    pub total_pixels: u64,
+    pub diff_percent: f64,
+    pub identical: bool,
+}
+
+/// Aggregate visual comparison report across two PDFs.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct CompareReport {
+    pub page_count_a: u32,
+    pub page_count_b: u32,
+    pub compared_pages: u32,
+    pub identical_pages: u32,
+    pub changed_pages: u32,
+    pub overall_diff_percent: f64,
+    pub all_identical: bool,
+    pub pages: Vec<ComparePageSummary>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct DocumentInfo {
     pub pdf_version: String,
@@ -585,6 +646,21 @@ pub enum WorkerRequest {
         request_id: String,
         document: Uint8Array,
     },
+    Compare {
+        request_id: String,
+        documents: Vec<Uint8Array>,
+        options: CompareOptions,
+    },
+    Nup {
+        request_id: String,
+        document: Uint8Array,
+        options: NupOptions,
+    },
+    SetBookmarks {
+        request_id: String,
+        document: Uint8Array,
+        entries: Vec<BookmarkEntry>,
+    },
     Inspect {
         request_id: String,
         document: Uint8Array,
@@ -620,6 +696,9 @@ impl WorkerRequest {
             | Self::FillForm { request_id, .. }
             | Self::PdfA { request_id, .. }
             | Self::ValidatePdfA { request_id, .. }
+            | Self::Compare { request_id, .. }
+            | Self::Nup { request_id, .. }
+            | Self::SetBookmarks { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -652,6 +731,9 @@ impl WorkerRequest {
             Self::FillForm { .. } => "fill_form",
             Self::PdfA { .. } => "pdf_a",
             Self::ValidatePdfA { .. } => "validate_pdf_a",
+            Self::Compare { .. } => "compare",
+            Self::Nup { .. } => "nup",
+            Self::SetBookmarks { .. } => "set_bookmarks",
             Self::Inspect { .. } => "inspect",
         }
     }
@@ -676,6 +758,9 @@ pub struct OperationOptions {
     pub annotations: Vec<AnnotationItem>,
     pub form_fill: Option<FormFillOptions>,
     pub pdfa: Option<PdfAConvertOptions>,
+    pub compare: Option<CompareOptions>,
+    pub nup: Option<NupOptions>,
+    pub bookmarks: Vec<BookmarkEntry>,
 }
 
 #[derive(Debug)]
@@ -702,6 +787,11 @@ pub enum WorkerResponse {
     },
     PdfAValidated {
         report: PdfAValidationReport,
+        duration_ms: u64,
+    },
+    Compared {
+        files: Vec<WorkerFile>,
+        report: CompareReport,
         duration_ms: u64,
     },
     Error {
@@ -767,6 +857,16 @@ pub async fn read_request(
             request_id,
             documents: buffers,
         }),
+        Operation::Compare => {
+            if buffers.len() != 2 {
+                return Err("Selectează exact două PDF-uri.".to_owned());
+            }
+            Ok(WorkerRequest::Compare {
+                request_id,
+                documents: buffers,
+                options: options.compare.ok_or("Opțiunile de comparație lipsesc.")?,
+            })
+        }
         Operation::ImagesToPdf => Ok(WorkerRequest::ImagesToPdf {
             request_id,
             images: buffers,
@@ -923,6 +1023,16 @@ fn build_security_or_render_request(
         Operation::ValidatePdfA => Ok(WorkerRequest::ValidatePdfA {
             request_id,
             document,
+        }),
+        Operation::Nup => Ok(WorkerRequest::Nup {
+            request_id,
+            document,
+            options: options.nup.ok_or("Opțiunile N-Up lipsesc.")?,
+        }),
+        Operation::SetBookmarks => Ok(WorkerRequest::SetBookmarks {
+            request_id,
+            document,
+            entries: options.bookmarks,
         }),
         Operation::Inspect => Ok(WorkerRequest::Inspect {
             request_id,
@@ -1138,6 +1248,17 @@ fn parse_worker_response(data: &JsValue) -> Result<WorkerResponse, String> {
                 duration_ms,
             })
         }
+        "compared" => {
+            let report_value = Reflect::get(data, &JsValue::from_str("report"))
+                .map_err(|error| format!("Raport comparație lipsă: {error:?}"))?;
+            let report = serde_wasm_bindgen::from_value::<CompareReport>(report_value)
+                .map_err(|error| format!("Raport comparație invalid: {error}"))?;
+            Ok(WorkerResponse::Compared {
+                files: parse_worker_files(data)?,
+                report,
+                duration_ms,
+            })
+        }
         "error" => {
             let message =
                 get_string(data, "message").unwrap_or_else(|| "Procesarea PDF a eșuat.".to_owned());
@@ -1215,6 +1336,14 @@ impl WorkerRequest {
         match self {
             Self::Merge { documents, .. } => {
                 attach_buffer_list(&message, &transfer, "documents", documents)?;
+            }
+            Self::Compare {
+                documents, options, ..
+            } => {
+                attach_buffer_list(&message, &transfer, "documents", documents)?;
+                let js_opts = serde_wasm_bindgen::to_value(&options)
+                    .map_err(|error| format!("Opțiuni comparație invalide: {error}"))?;
+                set(&message, "options", &js_opts)?;
             }
             Self::ImagesToPdf {
                 images, options, ..
@@ -1396,6 +1525,22 @@ fn attach_extended_document_request(
             let js_opts = serde_wasm_bindgen::to_value(&options)
                 .map_err(|error| format!("Nu am putut serializa opțiunile de formular: {error}"))?;
             set(message, "options", &js_opts)
+        }
+        WorkerRequest::Nup {
+            document, options, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            let js_opts = serde_wasm_bindgen::to_value(&options)
+                .map_err(|error| format!("Opțiuni N-Up invalide: {error}"))?;
+            set(message, "options", &js_opts)
+        }
+        WorkerRequest::SetBookmarks {
+            document, entries, ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            let js_entries = serde_wasm_bindgen::to_value(&entries)
+                .map_err(|error| format!("Semne de carte invalide: {error}"))?;
+            set(message, "entries", &js_entries)
         }
         WorkerRequest::PdfA {
             document, options, ..

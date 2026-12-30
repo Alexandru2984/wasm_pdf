@@ -138,3 +138,21 @@ no LZW, explicit reporting of unembedded non-Base-14 fonts).
 Validate PDF/A-2b requests use `operation: "validate_pdf_a"` and one `document`,
 returning `status: "pdf_a_validated"` with a `PdfAValidationReport` without
 modifying the file.
+
+
+Visual comparison requests use `operation: "compare"`, exactly two buffers in
+`documents` (original, revised) and optional `options: { dpi, threshold }`.
+The `compared` response contains a `report` with aggregate and per-page pixel
+metrics plus PNG `files`. Limits are 32 pages, 1600 pixels per edge and 64 million
+comparison pixels per request.
+
+N-Up requests use `operation: "nup"`, one `document` and optional
+`options: { columns, rows, width, height, margin, gap }` (dimensions in PDF
+points). Each sheet contains vector page content in row-major order. Interactive
+annotations and original navigation are omitted. Use flatten beforehand for
+form appearances.
+
+Bookmark replacement requests use `operation: "set_bookmarks"`, one `document`
+and `entries: [{ title, page, depth }]` (1-based page, depth defaults to 0).
+Entries are in preorder with nesting limited to depth 8. An empty list removes
+the outline. Both N-Up and bookmarks return normal `success` PDF files.

@@ -1036,3 +1036,246 @@ pub fn output_pdf_previewer(props: &OutputPdfPreviewerProps) -> Html {
         </div>
     }
 }
+
+#[derive(Properties, PartialEq)]
+pub struct ComparePanelProps {
+    pub options: crate::worker::CompareOptions,
+    pub disabled: bool,
+    pub on_change: Callback<crate::worker::CompareOptions>,
+}
+
+#[function_component(ComparePanel)]
+#[allow(clippy::float_cmp)]
+pub fn compare_panel(props: &ComparePanelProps) -> Html {
+    let options = props.options;
+    let on_dpi = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            if let Ok(dpi) = event
+                .target_unchecked_into::<HtmlSelectElement>()
+                .value()
+                .parse()
+            {
+                cb.emit(crate::worker::CompareOptions { dpi, ..options });
+            }
+        })
+    };
+    let on_threshold = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            if let Ok(threshold) = event
+                .target_unchecked_into::<HtmlSelectElement>()
+                .value()
+                .parse()
+            {
+                cb.emit(crate::worker::CompareOptions {
+                    threshold,
+                    ..options
+                });
+            }
+        })
+    };
+    html! {
+        <>
+            <div class="two-col-fields">
+                <div class="range-field">
+                    <label class="field-label" for="compare-dpi">{"Rezoluție comparație"}</label>
+                    <select id="compare-dpi" disabled={props.disabled} onchange={on_dpi}>
+                        {[(36_u16, "36 DPI"), (72, "72 DPI"), (108, "108 DPI"), (144, "144 DPI"), (200, "200 DPI")].into_iter().map(|(dpi, label)| html! {
+                            <option value={dpi.to_string()} selected={f32::from(dpi) == options.dpi}>{label}</option>
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+                <div class="range-field">
+                    <label class="field-label" for="compare-threshold">{"Toleranță diferență RGB (0–64)"}</label>
+                    <select id="compare-threshold" disabled={props.disabled} onchange={on_threshold}>
+                        {[0_u8, 8, 16, 32, 64].into_iter().map(|threshold| html! {
+                            <option value={threshold.to_string()} selected={threshold == options.threshold}>{threshold}</option>
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+            </div>
+            <p class="notice">{"Comparație vizuală pagină cu pagină (maximum 32). Roșu = conținut eliminat, albastru = conținut adăugat, magenta = culoare modificată. Rezoluția este limitată la 1600 px pe latură; raportul reflectă aspectul randat."}</p>
+        </>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct CompareReportPanelProps {
+    pub report: crate::worker::CompareReport,
+    pub names: [String; 2],
+    pub duration_ms: u64,
+}
+
+#[function_component(CompareReportPanel)]
+pub fn compare_report_panel(props: &CompareReportPanelProps) -> Html {
+    let report = &props.report;
+    html! {
+        <div class="results" aria-live="polite">
+            <div class="results-header">
+                <div>
+                    <h2>{if report.all_identical { "Documente identice vizual" } else { "Diferențe vizuale detectate" }}</h2>
+                    <p>{format!("A · {} ({} pag.)", props.names[0], report.page_count_a)}</p>
+                    <p>{format!("B · {} ({} pag.)", props.names[1], report.page_count_b)}</p>
+                </div>
+                <div class="perf-metrics">
+                    <span>{format!("{}/{} pagini modificate", report.changed_pages, report.compared_pages)}</span>
+                    <span>{format!("{:.3}% pixeli diferiți", report.overall_diff_percent)}</span>
+                    <span>{format!("{} ms", props.duration_ms)}</span>
+                </div>
+            </div>
+            <div class="pdfa-checks">
+                {report.pages.iter().map(|page| html! {
+                    <div class="pdfa-check-row">
+                        <div>
+                            <strong>{format!("Pagina {}", page.page_number)}</strong>
+                            <small>{format!("{:.3}% · {} / {} pixeli · {}×{} px", page.diff_percent, page.changed_pixels, page.total_pixels, page.width, page.height)}</small>
+                            if !page.present_in_first {
+                                <small>{" · pagină adăugată"}</small>
+                            } else if !page.present_in_second {
+                                <small>{" · pagină eliminată"}</small>
+                            } else if page.dimensions_changed {
+                                <small>{" · dimensiuni modificate"}</small>
+                            }
+                        </div>
+                        <span class={classes!("verify-badge", if page.identical { "ok" } else { "fail" })}>
+                            {if page.identical { "IDENTICĂ" } else { "MODIFICATĂ" }}
+                        </span>
+                    </div>
+                }).collect::<Html>()}
+            </div>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct NupPanelProps {
+    pub options: crate::worker::NupOptions,
+    pub disabled: bool,
+    pub on_change: Callback<crate::worker::NupOptions>,
+}
+
+#[function_component(NupPanel)]
+#[allow(clippy::float_cmp)]
+pub fn nup_panel(props: &NupPanelProps) -> Html {
+    let options = props.options;
+    let on_grid = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            let value = event.target_unchecked_into::<HtmlSelectElement>().value();
+            if let Some((columns, rows)) = value.split_once('x')
+                && let (Ok(columns), Ok(rows)) = (columns.parse(), rows.parse())
+            {
+                cb.emit(crate::worker::NupOptions {
+                    columns,
+                    rows,
+                    ..options
+                });
+            }
+        })
+    };
+    let on_paper = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            let value = event.target_unchecked_into::<HtmlSelectElement>().value();
+            if let Some((width, height)) = value.split_once('x')
+                && let (Ok(width), Ok(height)) = (width.parse(), height.parse())
+            {
+                cb.emit(crate::worker::NupOptions {
+                    width,
+                    height,
+                    ..options
+                });
+            }
+        })
+    };
+    let on_spacing = |is_margin: bool| {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            if let Ok(value) = event
+                .target_unchecked_into::<HtmlSelectElement>()
+                .value()
+                .parse()
+            {
+                let mut next = options;
+                if is_margin {
+                    next.margin = value;
+                } else {
+                    next.gap = value;
+                }
+                cb.emit(next);
+            }
+        })
+    };
+    html! {
+        <>
+            <div class="two-col-fields">
+                <div class="range-field">
+                    <label class="field-label" for="nup-grid">{"Grilă · coloane × rânduri"}</label>
+                    <select id="nup-grid" onchange={on_grid} disabled={props.disabled}>
+                        {[(2_u8, 1_u8), (1, 2), (2, 2), (3, 2), (2, 3), (3, 3), (4, 4)].into_iter().map(|(columns, rows)| html! {
+                            <option value={format!("{columns}x{rows}")} selected={columns == options.columns && rows == options.rows}>
+                                {format!("{columns} × {rows} · {} pagini/foaie", columns * rows)}
+                            </option>
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+                <div class="range-field">
+                    <label class="field-label" for="nup-paper">{"Format foaie"}</label>
+                    <select id="nup-paper" onchange={on_paper} disabled={props.disabled}>
+                        {[(842_u16, 595_u16, "A4 peisaj"), (595, 842, "A4 portret"), (792, 612, "Letter peisaj"), (612, 792, "Letter portret")].into_iter().map(|(width, height, label)| html! {
+                            <option value={format!("{width}x{height}")} selected={f32::from(width) == options.width && f32::from(height) == options.height}>{label}</option>
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+                <div class="range-field">
+                    <label class="field-label" for="nup-margin">{"Margine (pt)"}</label>
+                    <select id="nup-margin" onchange={on_spacing(true)} disabled={props.disabled}>
+                        {[0_u16, 12, 18, 24, 36].into_iter().map(|value| html! {
+                            <option value={value.to_string()} selected={f32::from(value) == options.margin}>{value}</option>
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+                <div class="range-field">
+                    <label class="field-label" for="nup-gap">{"Spațiu între pagini (pt)"}</label>
+                    <select id="nup-gap" onchange={on_spacing(false)} disabled={props.disabled}>
+                        {[0_u16, 6, 12, 18, 24].into_iter().map(|value| html! {
+                            <option value={value.to_string()} selected={f32::from(value) == options.gap}>{value}</option>
+                        }).collect::<Html>()}
+                    </select>
+                </div>
+            </div>
+            <div class="notice">{"Paginile sunt așezate de la stânga la dreapta și de sus în jos, cu text și grafică vectorială. Folosește Flatten înainte pentru a include câmpurile de formular. Adnotările PDF interactive, linkurile și semnele de carte sunt eliminate în rezultatul N-Up."}</div>
+        </>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct BookmarksPanelProps {
+    pub text: String,
+    pub page_count: Option<u32>,
+    pub disabled: bool,
+    pub on_change: Callback<String>,
+}
+
+#[function_component(BookmarksPanel)]
+pub fn bookmarks_panel(props: &BookmarksPanelProps) -> Html {
+    let on_input = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: InputEvent| {
+            cb.emit(event.target_unchecked_into::<HtmlTextAreaElement>().value());
+        })
+    };
+    html! {
+        <div class="range-field">
+            <label class="field-label" for="bookmark-entries">{"Semne de carte · nivel | pagină | titlu"}</label>
+            <textarea id="bookmark-entries" class="pem-textarea" rows="8"
+                value={props.text.clone()} oninput={on_input} disabled={props.disabled}
+                placeholder={"0 | 1 | Introducere\n1 | 2 | Secțiunea 1\n0 | 4 | Anexe"} />
+            if let Some(count) = props.page_count {
+                <small>{format!("Pagini disponibile: 1–{count}.")}</small>
+            }
+            <small>{"Un semn pe linie, nivelul 0 pentru capitole și 1–8 pentru ierarhie. Lista înlocuiește semnele de carte existente. O listă goală le elimină din PDF-ul rezultat."}</small>
+        </div>
+    }
+}
