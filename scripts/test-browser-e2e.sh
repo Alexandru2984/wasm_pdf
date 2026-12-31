@@ -21,13 +21,15 @@ network="$prefix-network"
 postgres="$prefix-postgres"
 backend="$prefix-backend"
 frontend="$prefix-frontend"
+storage="$prefix-storage"
 cleanup() {
   local result=$?
   if (( result != 0 )); then
     docker logs --tail 30 "$backend" >&2 || true
     docker logs --tail 20 "$frontend" >&2 || true
+    docker logs --tail 20 "$storage" >&2 || true
   fi
-  docker rm -fv "$frontend" "$backend" "$postgres" >/dev/null 2>&1 || true
+  docker rm -fv "$frontend" "$backend" "$postgres" "$storage" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   rm -rf -- "$work_dir"
 }
@@ -39,6 +41,13 @@ random_secret() {
 owner_password=$(random_secret)
 runtime_password=$(random_secret)
 jwt_secret=$(random_secret)
+storage_key=$(random_secret)
+storage_secret=$(random_secret)
+storage_provider=${E2E_STORAGE_PROVIDER:-r2}
+storage_region=auto
+if [[ $storage_provider == s3 ]]; then
+  storage_region=us-east-1
+fi
 runtime_user=pdf_editor_runtime_e2e
 postgres_image=$(docker compose config --format json | jq -er '.services.postgres.image')
 port=$(node --input-type=module -e '
@@ -77,6 +86,27 @@ database_job -e RUN_MIGRATIONS=true "$backend_image" migrate
 database_job -e RUN_MIGRATIONS=false -e DATABASE_RUNTIME_USER="$runtime_user" \
   -e DATABASE_RUNTIME_PASSWORD="$runtime_password" "$backend_image" provision-database-role
 
+# The isolated S3-compatible gateway uses fresh credentials and fixture data.
+storage_image=chrislusf/seaweedfs@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+docker run --detach --name "$storage" --network "$network" \
+  -e AWS_ACCESS_KEY_ID="$storage_key" -e AWS_SECRET_ACCESS_KEY="$storage_secret" \
+  -e S3_BUCKET=pdf-history-e2e --security-opt no-new-privileges:true \
+  "$storage_image" mini -dir=/data -ip.bind=0.0.0.0 -admin.allowInsecureBind=false -volume.max=4 >/dev/null
+storage_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$storage")
+storage_endpoint="http://$storage_ip:8333"
+storage_ready() {
+  curl --fail --silent --max-time 2 --head \
+    --aws-sigv4 "aws:amz:$storage_region:s3" --user "$storage_key:$storage_secret" \
+    "$storage_endpoint/pdf-history-e2e" >/dev/null
+}
+for _ in $(seq 1 60); do
+  if storage_ready; then
+    break
+  fi
+  sleep 1
+done
+storage_ready
+
 docker run --detach --name "$backend" --network "$network" --network-alias backend \
   --read-only --tmpfs /tmp:size=16m,mode=1777 --cap-drop ALL \
   --security-opt no-new-privileges:true \
@@ -85,6 +115,9 @@ docker run --detach --name "$backend" --network "$network" --network-alias backe
   -e DATABASE_MAX_CONNECTIONS=4 -e RUN_MIGRATIONS=false \
   -e JWT_SECRET="$jwt_secret" -e COOKIE_SECURE=true \
   -e WEBAUTHN_RP_ID=localhost -e WEBAUTHN_RP_ORIGIN="$origin" \
+  -e STORAGE_ENABLED=true -e STORAGE_PROVIDER="$storage_provider" -e STORAGE_REGION="$storage_region" -e STORAGE_ENDPOINT="$storage_endpoint" \
+  -e STORAGE_BUCKET=pdf-history-e2e -e STORAGE_ACCESS_KEY_ID="$storage_key" \
+  -e STORAGE_SECRET_ACCESS_KEY="$storage_secret" \
   -e EMAIL_DELIVERY_ENABLED=false -e RUST_LOG=backend=warn "$backend_image" >/dev/null
 
 docker run --detach --name "$frontend" --network "$network" \
@@ -99,4 +132,4 @@ for _ in $(seq 1 60); do
 done
 curl --fail --silent --show-error --max-time 2 "$origin/health/ready" >/dev/null
 
-BROWSER_BIN="$browser" node scripts/browser-e2e/run.mjs "$origin" "$work_dir"
+BROWSER_BIN="$browser" E2E_POSTGRES="$postgres" node scripts/browser-e2e/run.mjs "$origin" "$work_dir"

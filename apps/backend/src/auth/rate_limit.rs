@@ -28,6 +28,7 @@ pub enum RateLimitCategory {
     RecoveryIdentity,
     RecoveryConfirm,
     TelemetryIp,
+    StorageAccount,
 }
 
 impl RateLimitCategory {
@@ -44,6 +45,7 @@ impl RateLimitCategory {
             Self::RecoveryIp => ("recovery_ip", 20, 3_600),
             Self::RecoveryIdentity => ("recovery_identity", 5, 3_600),
             Self::RecoveryConfirm => ("recovery_confirm", 10, 900),
+            Self::StorageAccount => ("storage_account", 120, 60),
             Self::TelemetryIp => ("telemetry_ip", 240, 60),
         }
     }

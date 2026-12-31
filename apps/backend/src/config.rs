@@ -317,7 +317,7 @@ fn database_url() -> anyhow::Result<String> {
     Ok(url.into())
 }
 
-fn required_secret(name: &str) -> anyhow::Result<String> {
+pub(crate) fn required_secret(name: &str) -> anyhow::Result<String> {
     optional_secret(name)?.with_context(|| format!("{name} or {name}_FILE must be set"))
 }
 
@@ -467,7 +467,7 @@ fn optional_nonempty_env(name: &str) -> anyhow::Result<Option<String>> {
     }
 }
 
-fn nonempty_env(name: &str, default: &str) -> anyhow::Result<String> {
+pub(crate) fn nonempty_env(name: &str, default: &str) -> anyhow::Result<String> {
     let value = std::env::var(name).unwrap_or_else(|_| default.to_owned());
     if value.trim().is_empty() {
         bail!("{name} must not be empty");
@@ -475,7 +475,12 @@ fn nonempty_env(name: &str, default: &str) -> anyhow::Result<String> {
     Ok(value)
 }
 
-fn parse_i64_range(name: &str, default: i64, minimum: i64, maximum: i64) -> anyhow::Result<i64> {
+pub(crate) fn parse_i64_range(
+    name: &str,
+    default: i64,
+    minimum: i64,
+    maximum: i64,
+) -> anyhow::Result<i64> {
     let value = std::env::var(name)
         .unwrap_or_else(|_| default.to_string())
         .parse::<i64>()
@@ -497,7 +502,7 @@ fn parse_u64_range(name: &str, default: u64, minimum: u64, maximum: u64) -> anyh
     Ok(value)
 }
 
-fn parse_bool(name: &str, default: bool) -> anyhow::Result<bool> {
+pub(crate) fn parse_bool(name: &str, default: bool) -> anyhow::Result<bool> {
     match std::env::var(name) {
         Ok(value) if value.eq_ignore_ascii_case("true") || value == "1" => Ok(true),
         Ok(value) if value.eq_ignore_ascii_case("false") || value == "0" => Ok(false),

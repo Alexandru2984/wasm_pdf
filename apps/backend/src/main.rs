@@ -1,7 +1,7 @@
 use anyhow::Context;
 use backend::{
     AppState, AuthService, Config, Database, DatabaseConfig, EmailService, MaintenanceConfig,
-    MaintenanceService, Metrics, RuntimeDatabaseRole, build_router, init_tracing,
+    MaintenanceService, Metrics, RuntimeDatabaseRole, StorageService, build_router, init_tracing,
 };
 use std::{
     io::{Read, Write},
@@ -78,6 +78,9 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("could not initialize authentication: {error:?}"))?;
     state.auth = Some(auth);
     let maintenance_worker = maintenance.spawn();
+    state.storage =
+        StorageService::from_env(database, config.environment, state.metrics.clone()).await?;
+    let storage_worker = state.storage.as_ref().map(StorageService::spawn_cleanup);
 
     let address = config.socket_address();
     let listener = tokio::net::TcpListener::bind(address)
@@ -95,6 +98,9 @@ async fn main() -> anyhow::Result<()> {
         dispatcher.abort();
     }
     maintenance_worker.abort();
+    if let Some(worker) = storage_worker {
+        worker.abort();
+    }
 
     Ok(())
 }

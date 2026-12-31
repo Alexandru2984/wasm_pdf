@@ -512,7 +512,7 @@ fn csrf_token(headers: &HeaderMap) -> Result<&str, AuthError> {
         .ok_or(AuthError::InvalidCsrf)
 }
 
-fn bearer_token(headers: &HeaderMap) -> Result<&str, AuthError> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Result<&str, AuthError> {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())

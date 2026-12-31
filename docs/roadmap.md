@@ -72,8 +72,12 @@ motorul PDF client-side.
 ## M3 · Persistență și integrări backend
 
 - adaptor `aws-sdk-s3` pentru R2/S3, cu multipart upload, checksum, criptare,
-  URL-uri semnate cu durată scurtă și ștergere verificabilă;
-- istoric opt-in și politici explicite de retenție;
+  URL-uri semnate cu durată scurtă și ștergere verificabilă — implementat,
+  verificat E2E cu un serviciu S3 compatibil local. Activarea R2/S3 reală necesită
+  configurarea bucketului și credentialelor;
+- istoric opt-in și politici explicite de retenție — livrat pentru conturi cu
+  email verificat, inclusiv UI, cote tranzacționale și ștergere la expirare,
+  dezactivare sau ștergerea contului. Vezi [istoric privat](private-storage.md);
 - webhooks semnate, idempotency keys, retry cu backoff și protecție anti-replay;
 - interfață de provider pentru chat, summarize și rephrase;
 - pipeline RAG cu separarea tenant-urilor, filtrarea conținutului și citarea

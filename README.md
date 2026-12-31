@@ -2,7 +2,9 @@
 
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
-numai telemetrie operațională. Verticalele livrate implementează 27 de
+telemetrie operațională și cereri de cont. PDF-urile rezultate pot fi salvate
+explicit în istoricul privat opțional, configurabil cu R2/S3. Verticalele
+livrate implementează 27 de
 instrumente PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, PDF →
 Imagini PNG, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode,
 Adnotează vectorial, Completează formulare AcroForm, Conversie/Validare
@@ -16,6 +18,11 @@ la interfață până la motorul PDF și observabilitate.
 > [roadmap](docs/roadmap.md).
 
 ## Ce este funcțional
+
+- istoric privat opțional în R2/S3, pentru conturi cu email verificat, cu
+  activare explicită, salvare per rezultat, cote, retenție și ștergere verificată.
+  Configurarea și modelul de securitate sunt descrise în
+  [documentația de stocare](docs/private-storage.md);
 
 - UI Yew compilat în WASM, cu drag & drop, coadă de fișiere, thumbnail-uri și
   previzualizări reale de pagină randate cu `hayro` (compatibile CSP
@@ -433,7 +440,7 @@ imaginilor rămâne intenționat rezultatul final al pipeline-ului.
   adaptoare specifice pentru HTTP, stocare, baze de date și SDK-ul S3; binarul
   nativ existent nu trebuie prezentat drept componentă server-WASM.
 
-Vezi [roadmap-ul](docs/roadmap.md) pentru operațiile PDF rămase, storage,
+Vezi [roadmap-ul](docs/roadmap.md) pentru integrările backend rămase,
 webhooks, AI/RAG și criteriile de finalizare. Verdictul și precondițiile de
 go-live sunt în [auditul de securitate](docs/security-audit-2026-07-14.md).
 
