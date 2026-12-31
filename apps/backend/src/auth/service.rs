@@ -1,10 +1,12 @@
 use backend_core::identity::{AccessTokenValidator, ME_QUERY};
+use backend_core::sessions::{
+    LOGOUT_SESSION, REFRESH_LOOKUP, ROTATE_SESSION, SessionIssuer, SessionPolicy, csrf_matches,
+    truncate,
+};
 use email_address::EmailAddress;
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use sqlx::postgres::PgDatabaseError;
 use sqlx::{Postgres, Transaction, query, query_as};
-use subtle::ConstantTimeEq;
-use time::{Duration, OffsetDateTime};
+use time::OffsetDateTime;
 use uuid::Uuid;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 
@@ -13,14 +15,13 @@ use crate::{AuthConfig, Database, EmailService};
 use super::crypto::{hash_password, random_token, token_hash, verify_password};
 use super::error::AuthError;
 use super::model::{
-    AccessClaims, AuthResponse, LoginOutcome, LoginRequest, MeResponse, PublicUser,
-    RegisterRequest, SessionBundle, UserRecord,
+    AccessClaims, LoginOutcome, LoginRequest, MeResponse, PublicUser, RegisterRequest,
+    SessionBundle, UserRecord,
 };
 use super::rate_limit::{RateLimitCategory, RateLimiter};
 
 const MAX_LOGIN_ATTEMPTS: i32 = 5;
 const LOGIN_LOCK_MINUTES: i64 = 15;
-const SESSION_IDLE_DAYS: i64 = 7;
 
 #[derive(Clone, Copy)]
 pub(super) struct RequestContext<'a> {
@@ -31,13 +32,8 @@ pub(super) struct RequestContext<'a> {
 #[derive(Clone)]
 pub struct AuthService {
     pub(super) database: Database,
-    encoding_key: EncodingKey,
+    session_issuer: SessionIssuer,
     access_tokens: AccessTokenValidator,
-    issuer: String,
-    audience: String,
-    access_token_seconds: i64,
-    session_days: i64,
-    cookie_secure: bool,
     dummy_password_hash: String,
     rate_limiter: RateLimiter,
     pub(super) email: Option<EmailService>,
@@ -66,17 +62,22 @@ impl AuthService {
             .map_err(AuthError::internal)?;
         Ok(Self {
             database,
-            encoding_key: EncodingKey::from_secret(config.jwt_secret.as_bytes()),
+            session_issuer: SessionIssuer::new(
+                config.jwt_secret.as_bytes(),
+                &config.jwt_issuer,
+                &config.jwt_audience,
+                SessionPolicy::new(
+                    config.access_token_seconds,
+                    config.session_days,
+                    config.cookie_secure,
+                )
+                .ok_or_else(|| AuthError::internal("invalid session configuration"))?,
+            ),
             access_tokens: AccessTokenValidator::new(
                 config.jwt_secret.as_bytes(),
                 &config.jwt_issuer,
                 &config.jwt_audience,
             ),
-            issuer: config.jwt_issuer.clone(),
-            audience: config.jwt_audience.clone(),
-            access_token_seconds: config.access_token_seconds,
-            session_days: config.session_days,
-            cookie_secure: config.cookie_secure,
             dummy_password_hash,
             rate_limiter,
             email,
@@ -85,11 +86,15 @@ impl AuthService {
     }
 
     pub const fn cookie_secure(&self) -> bool {
-        self.cookie_secure
+        self.session_issuer.policy.cookie_secure
     }
 
     pub const fn session_days(&self) -> i64 {
-        self.session_days
+        self.session_issuer.policy.session_days
+    }
+
+    pub(super) const fn session_policy(&self) -> SessionPolicy {
+        self.session_issuer.policy
     }
 
     pub(crate) async fn enforce_rate_limit(
@@ -250,67 +255,74 @@ impl AuthService {
     ) -> Result<SessionBundle, AuthError> {
         let session_hash = token_hash(session_token);
         let csrf_hash = token_hash(csrf_token);
-        let current = query_as::<_, RefreshRecord>(
-            r"SELECT s.id AS session_id, s.csrf_token_hash, u.id AS id,
-                      u.email, u.email_verified_at, u.display_name, u.password_hash, u.status,
-                      u.mfa_required, u.token_version, u.failed_login_attempts,
-                      u.locked_until
-               FROM sessions s JOIN users u ON u.id = s.user_id
-               WHERE s.token_hash = $1 AND s.revoked_at IS NULL
-                 AND s.expires_at > now() AND s.idle_expires_at > now()",
+        let (
+            old_id,
+            stored_csrf,
+            id,
+            email,
+            email_verified,
+            display_name,
+            mfa_required,
+            status,
+            version,
+        ) = query_as::<_, (Uuid, Vec<u8>, Uuid, String, bool, String, bool, String, i32)>(
+            REFRESH_LOOKUP,
         )
-        .bind(session_hash)
+        .bind(&session_hash)
         .fetch_optional(self.database.pool())
         .await
         .map_err(AuthError::internal)?
         .ok_or(AuthError::Unauthorized)?;
-        if !bool::from(
-            current
-                .csrf_token_hash
-                .as_slice()
-                .ct_eq(csrf_hash.as_slice()),
-        ) {
+        if !csrf_matches(&stored_csrf, &csrf_hash) {
             return Err(AuthError::InvalidCsrf);
         }
-        if current.user.status != "active" {
+        if status != "active" {
             return Err(AuthError::Unauthorized);
         }
-
-        let mut transaction = self
-            .database
-            .pool()
-            .begin()
-            .await
+        let mut prepared = self
+            .session_issuer
+            .prepare(
+                PublicUser {
+                    id,
+                    email,
+                    email_verified,
+                    display_name,
+                    mfa_required,
+                },
+                version,
+            )
             .map_err(AuthError::internal)?;
-        let rotation =
-            query("UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
-                .bind(current.session_id)
-                .execute(&mut *transaction)
+        let (id, email, email_verified, display_name, mfa_required) =
+            query_as::<_, (Uuid, String, bool, String, bool)>(ROTATE_SESSION)
+                .bind(old_id)
+                .bind(id)
+                .bind(version)
+                .bind(session_hash)
+                .bind(csrf_hash)
+                .bind(prepared.bundle.session_id)
+                .bind(token_hash(&prepared.bundle.session_token))
+                .bind(token_hash(&prepared.bundle.response.csrf_token))
+                .bind(prepared.expires_at.unix_timestamp())
+                .bind(prepared.idle_expires_at.unix_timestamp())
+                .bind(Uuid::new_v4())
+                .bind(context.ip_address)
+                .bind(context.user_agent.map(|value| truncate(value, 512)))
+                .fetch_optional(self.database.pool())
                 .await
-                .map_err(AuthError::internal)?;
-        if rotation.rows_affected() != 1 {
-            return Err(AuthError::Unauthorized);
-        }
-        let bundle = self
-            .create_session(&mut transaction, &current.user, context)
-            .await?;
-        insert_audit(
-            &mut transaction,
-            Some(current.user.id),
-            Some(bundle.session_id),
-            "auth.refresh",
-            "success",
-            context,
-        )
-        .await?;
-        transaction.commit().await.map_err(AuthError::internal)?;
-        Ok(bundle)
+                .map_err(AuthError::internal)?
+                .ok_or(AuthError::Unauthorized)?;
+        prepared.bundle.response.user = PublicUser {
+            id,
+            email,
+            email_verified,
+            display_name,
+            mfa_required,
+        };
+        Ok(prepared.bundle)
     }
 
     /// Revoke a session after CSRF verification.
-    ///
     /// # Errors
-    ///
     /// Returns a CSRF error or an internal persistence error.
     pub(super) async fn logout(
         &self,
@@ -318,34 +330,20 @@ impl AuthService {
         csrf_token: &str,
         context: RequestContext<'_>,
     ) -> Result<(), AuthError> {
-        let mut transaction = self
-            .database
-            .pool()
-            .begin()
+        let revoked: bool = sqlx::query_scalar(LOGOUT_SESSION)
+            .bind(token_hash(session_token))
+            .bind(token_hash(csrf_token))
+            .bind(Uuid::new_v4())
+            .bind(context.ip_address)
+            .bind(context.user_agent.map(|value| truncate(value, 512)))
+            .fetch_one(self.database.pool())
             .await
             .map_err(AuthError::internal)?;
-        let revoked = query_as::<_, RevokedSession>(
-            r"UPDATE sessions SET revoked_at = now()
-               WHERE token_hash = $1 AND csrf_token_hash = $2 AND revoked_at IS NULL
-               RETURNING id, user_id",
-        )
-        .bind(token_hash(session_token))
-        .bind(token_hash(csrf_token))
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(AuthError::internal)?
-        .ok_or(AuthError::InvalidCsrf)?;
-        insert_audit(
-            &mut transaction,
-            Some(revoked.user_id),
-            Some(revoked.id),
-            "auth.logout",
-            "success",
-            context,
-        )
-        .await?;
-        transaction.commit().await.map_err(AuthError::internal)?;
-        Ok(())
+        if revoked {
+            Ok(())
+        } else {
+            Err(AuthError::InvalidCsrf)
+        }
     }
 
     /// Resolve the current user from a signed access token and active session.
@@ -355,6 +353,15 @@ impl AuthService {
     /// Returns unauthorized or an internal persistence error.
     pub async fn me(&self, access_token: &str) -> Result<MeResponse, AuthError> {
         let claims = self.decode_access_token(access_token)?;
+        self.active_profile(&claims)
+            .await
+            .map(|user| MeResponse { user })
+    }
+
+    pub(super) async fn active_profile(
+        &self,
+        claims: &AccessClaims,
+    ) -> Result<PublicUser, AuthError> {
         let (id, email, email_verified, display_name, mfa_required) =
             query_as::<_, (Uuid, String, bool, String, bool)>(ME_QUERY)
                 .bind(claims.sid)
@@ -364,14 +371,12 @@ impl AuthService {
                 .await
                 .map_err(AuthError::internal)?
                 .ok_or(AuthError::Unauthorized)?;
-        Ok(MeResponse {
-            user: PublicUser {
-                id,
-                email,
-                email_verified,
-                display_name,
-                mfa_required,
-            },
+        Ok(PublicUser {
+            id,
+            email,
+            email_verified,
+            display_name,
+            mfa_required,
         })
     }
 
@@ -387,52 +392,28 @@ impl AuthService {
         user: &UserRecord,
         context: RequestContext<'_>,
     ) -> Result<SessionBundle, AuthError> {
-        let session_id = Uuid::new_v4();
-        let session_token = random_token()?;
-        let csrf_token = random_token()?;
-        let now = OffsetDateTime::now_utc();
-        let expires_at = now + Duration::days(self.session_days);
-        let idle_expires_at = now + Duration::days(SESSION_IDLE_DAYS.min(self.session_days));
+        let prepared = self
+            .session_issuer
+            .prepare(PublicUser::from(user), user.token_version)
+            .map_err(AuthError::internal)?;
         query(
             r"INSERT INTO sessions
                (id, user_id, token_hash, csrf_token_hash, user_agent, ip_address,
                 expires_at, idle_expires_at)
                VALUES ($1, $2, $3, $4, $5, $6::inet, $7, $8)",
         )
-        .bind(session_id)
+        .bind(prepared.bundle.session_id)
         .bind(user.id)
-        .bind(token_hash(&session_token))
-        .bind(token_hash(&csrf_token))
+        .bind(token_hash(&prepared.bundle.session_token))
+        .bind(token_hash(&prepared.bundle.response.csrf_token))
         .bind(context.user_agent.map(|value| truncate(value, 512)))
         .bind(context.ip_address)
-        .bind(expires_at)
-        .bind(idle_expires_at)
+        .bind(prepared.expires_at)
+        .bind(prepared.idle_expires_at)
         .execute(&mut **transaction)
         .await
         .map_err(AuthError::internal)?;
-        let claims = AccessClaims {
-            sub: user.id,
-            sid: session_id,
-            ver: user.token_version,
-            iss: self.issuer.clone(),
-            aud: self.audience.clone(),
-            iat: now.unix_timestamp(),
-            exp: (now + Duration::seconds(self.access_token_seconds)).unix_timestamp(),
-            jti: Uuid::new_v4(),
-        };
-        let access_token = encode(&Header::new(Algorithm::HS256), &claims, &self.encoding_key)
-            .map_err(AuthError::internal)?;
-        Ok(SessionBundle {
-            response: AuthResponse {
-                access_token,
-                token_type: "Bearer",
-                expires_in: self.access_token_seconds,
-                csrf_token,
-                user: PublicUser::from(user),
-            },
-            session_token,
-            session_id,
-        })
+        Ok(prepared.bundle)
     }
 
     async fn record_failed_login(&self, user: &UserRecord) -> Result<(), AuthError> {
@@ -469,20 +450,6 @@ impl AuthService {
         .map_err(AuthError::internal)?;
         Ok(())
     }
-}
-
-#[derive(sqlx::FromRow)]
-struct RefreshRecord {
-    session_id: Uuid,
-    csrf_token_hash: Vec<u8>,
-    #[sqlx(flatten)]
-    user: UserRecord,
-}
-
-#[derive(sqlx::FromRow)]
-struct RevokedSession {
-    id: Uuid,
-    user_id: Uuid,
 }
 
 pub(super) async fn insert_audit(
@@ -524,14 +491,7 @@ pub(super) fn normalize_email_for_login(value: &str) -> String {
 }
 
 pub(super) fn validate_display_name(value: &str) -> Result<&str, AuthError> {
-    let trimmed = value.trim();
-    let characters = trimmed.chars().count();
-    if !(2..=80).contains(&characters) || trimmed.chars().any(char::is_control) {
-        return Err(AuthError::Validation(
-            "Display name must contain between 2 and 80 characters.",
-        ));
-    }
-    Ok(trimmed)
+    backend_core::sessions::validate_display_name(value).map_err(AuthError::Validation)
 }
 
 pub(super) fn validate_password(value: &str) -> Result<(), AuthError> {
@@ -542,17 +502,6 @@ pub(super) fn validate_password(value: &str) -> Result<(), AuthError> {
         ));
     }
     Ok(())
-}
-
-fn truncate(value: &str, max_bytes: usize) -> &str {
-    if value.len() <= max_bytes {
-        return value;
-    }
-    let mut end = max_bytes;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    &value[..end]
 }
 
 fn map_registration_error(error: sqlx::Error) -> AuthError {

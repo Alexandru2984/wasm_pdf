@@ -1,8 +1,5 @@
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::error::AuthError;
@@ -47,14 +44,10 @@ pub async fn verify_password(password: String, encoded_hash: String) -> Result<b
 }
 
 pub fn random_token() -> Result<String, AuthError> {
-    let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(AuthError::internal)?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    backend_core::sessions::random_token().map_err(AuthError::internal)
 }
 
-pub fn token_hash(token: &str) -> Vec<u8> {
-    Sha256::digest(token.as_bytes()).to_vec()
-}
+pub use backend_core::sessions::token_hash;
 
 pub fn generate_backup_code() -> String {
     const ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";

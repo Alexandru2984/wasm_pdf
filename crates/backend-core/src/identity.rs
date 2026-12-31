@@ -72,17 +72,17 @@ impl AccessTokenValidator {
 
 // jsonwebtoken performs identical JOSE and claim validation on both runtimes.
 // On WASI only, supply its documented crypto-provider interface using the
-// existing RustCrypto HMAC primitive (no native C library or signing capability).
+// existing RustCrypto HMAC primitive for verification and session issuance.
 #[cfg(target_os = "wasi")]
-mod wasi_crypto {
+pub(crate) mod wasi_crypto {
     use hmac::{Hmac, KeyInit, Mac};
     use jsonwebtoken::{
         Algorithm,
-        crypto::{CryptoProvider, JwkUtils, JwtVerifier},
+        crypto::{CryptoProvider, JwkUtils, JwtSigner, JwtVerifier},
         errors::ErrorKind,
     };
     use sha2::Sha256;
-    use signature::{Error, Verifier};
+    use signature::{Error, Signer, Verifier};
 
     struct Hs256Verifier(Hmac<Sha256>);
 
@@ -100,8 +100,31 @@ mod wasi_crypto {
         }
     }
 
+    struct Hs256Signer(Hmac<Sha256>);
+
+    impl Signer<Vec<u8>> for Hs256Signer {
+        fn try_sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
+            let mut mac = self.0.clone();
+            mac.update(message);
+            Ok(mac.finalize().into_bytes().to_vec())
+        }
+    }
+
+    impl JwtSigner for Hs256Signer {
+        fn algorithm(&self) -> Algorithm {
+            Algorithm::HS256
+        }
+    }
+
     static PROVIDER: CryptoProvider = CryptoProvider {
-        signer_factory: |_, _| Err(ErrorKind::InvalidAlgorithm.into()),
+        signer_factory: |algorithm, key| {
+            if *algorithm != Algorithm::HS256 {
+                return Err(ErrorKind::InvalidAlgorithm.into());
+            }
+            let mac = Hmac::<Sha256>::new_from_slice(key.try_get_hmac_secret()?)
+                .map_err(|_| ErrorKind::InvalidKeyFormat)?;
+            Ok(Box::new(Hs256Signer(mac)))
+        },
         verifier_factory: |algorithm, key| {
             if *algorithm != Algorithm::HS256 {
                 return Err(ErrorKind::InvalidAlgorithm.into());
@@ -113,7 +136,7 @@ mod wasi_crypto {
         jwk_utils: JwkUtils::new_unimplemented(),
     };
 
-    pub(super) fn install() {
+    pub(crate) fn install() {
         // A component instance can resolve multiple access tokens. The provider
         // is process-local and immutable after the first installation.
         let _ = PROVIDER.install_default();

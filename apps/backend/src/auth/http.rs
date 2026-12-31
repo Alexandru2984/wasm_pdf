@@ -5,8 +5,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
-use axum_extra::extract::cookie::{Cookie, SameSite};
-use time::Duration;
+use axum_extra::extract::cookie::Cookie;
+use backend_core::sessions::{CSRF_HEADER, SESSION_COOKIE, removal_cookie, session_cookie};
 
 use crate::AppState;
 
@@ -21,9 +21,6 @@ use super::model::{
 };
 use super::rate_limit::RateLimitCategory;
 use super::service::{AuthService, RequestContext};
-
-const SESSION_COOKIE: &str = "pdf_editor_session";
-const CSRF_HEADER: &str = "x-csrf-token";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -478,23 +475,12 @@ fn authenticated_response(
     auth: &AuthService,
     bundle: SessionBundle,
 ) -> (CookieJar, AuthResponse) {
-    let cookie = Cookie::build((SESSION_COOKIE, bundle.session_token))
-        .path("/api/v1/auth")
-        .http_only(true)
-        .same_site(SameSite::Strict)
-        .secure(auth.cookie_secure())
-        .max_age(Duration::days(auth.session_days()))
-        .build();
+    let cookie = session_cookie(bundle.session_token, auth.session_policy());
     (jar.add(cookie), bundle.response)
 }
 
 fn remove_session_cookie(jar: CookieJar, auth: &AuthService) -> CookieJar {
-    let removal = Cookie::build(SESSION_COOKIE)
-        .path("/api/v1/auth")
-        .http_only(true)
-        .same_site(SameSite::Strict)
-        .secure(auth.cookie_secure())
-        .build();
+    let removal = removal_cookie(auth.cookie_secure());
     jar.remove(removal)
 }
 
@@ -508,7 +494,7 @@ fn csrf_token(headers: &HeaderMap) -> Result<&str, AuthError> {
     headers
         .get(CSRF_HEADER)
         .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty() && value.len() <= 128)
+        .and_then(backend_core::sessions::csrf_token)
         .ok_or(AuthError::InvalidCsrf)
 }
 
@@ -530,9 +516,7 @@ fn client_ip(headers: &HeaderMap) -> Option<&str> {
     headers
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| value.parse::<std::net::IpAddr>().is_ok())
+        .and_then(backend_core::forwarded_ip)
 }
 
 fn request_context(headers: &HeaderMap) -> RequestContext<'_> {

@@ -23,8 +23,8 @@ la interfață până la motorul PDF și observabilitate.
 ## Ce este funcțional
 
 - adaptor experimental server-WASM cu Spin/WASI Preview 2, contracte Rust
-  comune pentru health, identitate și telemetrie, PostgreSQL cu rol dedicat,
-  rate limiting partajat și OpenMetrics. Vezi [runtime server-WASM](docs/server-wasm.md).
+  comune pentru health, identitate, telemetrie, rotație și revocare sesiuni,
+  profil, PostgreSQL cu rol dedicat, rate limiting partajat și OpenMetrics. Vezi [runtime server-WASM](docs/server-wasm.md).
 
 - index privat RAG opțional, cu extracție locală în Web Worker, căutare
   PostgreSQL per cont, transfer selectiv și răspunsuri cu citări validate.
@@ -456,7 +456,8 @@ imaginilor rămâne intenționat rezultatul final al pipeline-ului.
 - Rolul PostgreSQL de runtime este separat de owner/migrator, iar datele de
   securitate expirate au retenție configurabilă și cleanup în loturi.
 - Axum nativ este ținta server principală. Adaptorul Spin/WASI Preview 2
-  acoperă health, identitatea curentă și telemetria, cu capabilități PostgreSQL
+  acoperă health, identitatea curentă, lifecycle-ul sesiunilor, profilul și
+  telemetria, cu capabilități PostgreSQL
   și SQLite. Portarea completă a integrărilor este următoarea etapă M4.
 
 Vezi [roadmap-ul](docs/roadmap.md) pentru verticalele server-WASM rămase,

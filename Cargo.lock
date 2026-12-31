@@ -625,12 +625,18 @@ dependencies = [
 name = "backend-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "cookie",
+ "getrandom 0.4.4",
  "hmac",
  "jsonwebtoken",
  "serde",
  "serde_json",
  "sha2",
  "signature 2.2.0",
+ "subtle",
+ "thiserror 2.0.21",
+ "time",
  "uuid",
 ]
 
@@ -642,6 +648,7 @@ dependencies = [
  "backend-core",
  "futures-util",
  "mime",
+ "percent-encoding",
  "prometheus-client",
  "serde",
  "serde_json",

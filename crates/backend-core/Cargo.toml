@@ -8,10 +8,16 @@ publish = false
 description = "Portable backend contracts and access policies"
 
 [dependencies]
+base64.workspace = true
+cookie = { version = "0.18.4", features = ["percent-encode"] }
+getrandom.workspace = true
 hmac.workspace = true
 jsonwebtoken = { version = "10.4.0", default-features = false }
 serde.workspace = true
 sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+time.workspace = true
 uuid.workspace = true
 
 [target.'cfg(target_os = "wasi")'.dependencies]

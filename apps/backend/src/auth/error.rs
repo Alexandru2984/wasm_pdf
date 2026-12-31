@@ -1,7 +1,10 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use backend_core::{ErrorEnvelope, INTERNAL_ERROR, RATE_LIMITED, UNAUTHORIZED};
+use backend_core::{
+    ErrorEnvelope, INTERNAL_ERROR, RATE_LIMITED, UNAUTHORIZED,
+    sessions::{INVALID_CSRF, NOT_FOUND},
+};
 
 #[derive(Debug)]
 pub enum AuthError {
@@ -50,11 +53,7 @@ impl IntoResponse for AuthError {
                 "Email or password is invalid.",
             ),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, UNAUTHORIZED.0, UNAUTHORIZED.1),
-            Self::InvalidCsrf => (
-                StatusCode::FORBIDDEN,
-                "invalid_csrf",
-                "The CSRF token is missing or invalid.",
-            ),
+            Self::InvalidCsrf => (StatusCode::FORBIDDEN, INVALID_CSRF.0, INVALID_CSRF.1),
             Self::InvalidMfa => (
                 StatusCode::UNAUTHORIZED,
                 "invalid_mfa",
@@ -65,11 +64,7 @@ impl IntoResponse for AuthError {
                 "email_taken",
                 "An account already exists for this email.",
             ),
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "not_found",
-                "The requested resource does not exist.",
-            ),
+            Self::NotFound => (StatusCode::NOT_FOUND, NOT_FOUND.0, NOT_FOUND.1),
             Self::InvalidAccountToken => (
                 StatusCode::BAD_REQUEST,
                 "invalid_account_token",

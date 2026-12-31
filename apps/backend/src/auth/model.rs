@@ -56,11 +56,6 @@ pub struct ChangePasswordRequest {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct UpdateProfileRequest {
-    pub display_name: String,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct PasswordConfirmationRequest {
     pub password: String,
 }
@@ -109,14 +104,11 @@ impl From<&UserRecord> for PublicUser {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct AuthResponse {
-    pub access_token: String,
-    pub token_type: &'static str,
-    pub expires_in: i64,
-    pub csrf_token: String,
-    pub user: PublicUser,
-}
+#[cfg(test)]
+use backend_core::sessions::SessionSummary;
+pub use backend_core::sessions::{
+    AuthResponse, SessionBundle, SessionListResponse, UpdateProfileRequest,
+};
 
 pub enum LoginOutcome {
     Authenticated(SessionBundle),
@@ -159,36 +151,9 @@ pub struct PasskeyListResponse {
     pub unused_backup_codes: i64,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
-pub struct SessionSummary {
-    pub id: Uuid,
-    pub current: bool,
-    pub user_agent: Option<String>,
-    pub ip_address: Option<String>,
-    #[serde(with = "time::serde::rfc3339")]
-    pub created_at: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339")]
-    pub last_seen_at: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339")]
-    pub expires_at: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339")]
-    pub idle_expires_at: OffsetDateTime,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SessionListResponse {
-    pub sessions: Vec<SessionSummary>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct BackupCodesResponse {
     pub backup_codes: Vec<String>,
-}
-
-pub struct SessionBundle {
-    pub response: AuthResponse,
-    pub session_token: String,
-    pub session_id: Uuid,
 }
 
 #[cfg(test)]

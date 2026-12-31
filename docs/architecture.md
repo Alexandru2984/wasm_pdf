@@ -22,7 +22,7 @@ Edge
         └── structured logs + OpenMetrics endpoint
 
 Server-WASM (optional local/staging runtime)
-├── backend-core: shared health, identity, telemetry and rate-limit contracts
+├── backend-core: shared health, identity, session lifecycle, telemetry and rate-limit contracts
 └── backend-spin: WASI P2 HTTP, PostgreSQL capabilities and SQLite metrics
 
 Observability
@@ -45,9 +45,10 @@ Observability
   from arbitrary paths, user IDs or request bodies.
 - Input limits are enforced inside `pdf-engine`, so native tests and WASM builds
   share the same behavior.
-- Native Axum is the primary deployment target. A first Spin WASI P2 adapter
-  exposes health, current identity, telemetry and OpenMetrics using shared
-  contracts and host PostgreSQL/SQLite capabilities. [Server-WASM](server-wasm.md)
+- Native Axum is the primary deployment target. The Spin WASI P2 adapter
+  exposes health, current identity, session rotation/revocation, profile,
+  telemetry and OpenMetrics, using shared contracts and host
+  PostgreSQL/SQLite capabilities. [Server-WASM](server-wasm.md)
   describes the tested scope and remaining adapters.
 - Native readiness checks PostgreSQL with a live query. Migration execution can
   be disabled for deployments that use a separate migration job.
