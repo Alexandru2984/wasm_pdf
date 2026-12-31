@@ -20,6 +20,7 @@ mod inspect;
 mod merge;
 mod metadata;
 mod nup;
+mod ocr;
 mod page_numbers;
 mod page_tree;
 mod pdfa;
@@ -53,6 +54,10 @@ pub use inspect::{DocumentInfo, DocumentMetadata, PageInfo, inspect};
 pub use merge::merge;
 pub use metadata::{MetadataUpdate, update_metadata};
 pub use nup::{NupOptions, nup};
+pub use ocr::{
+    MAX_OCR_PAGES, OcrLanguage, OcrLayerStatus, OcrLine, OcrOptions, OcrPage, OcrPageSummary,
+    OcrReport, OcrResult, finish_ocr, prepare_ocr_pages,
+};
 pub use page_numbers::{PageNumberOptions, PageNumberPosition, page_numbers};
 pub use pdfa::{
     PdfACheckItem, PdfAConvertOptions, PdfAConvertResult, PdfAValidationReport, convert_to_pdfa2b,
