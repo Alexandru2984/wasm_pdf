@@ -122,8 +122,12 @@ jobs:
           STORAGE_BUCKET: pdf-history-ci
           WEBHOOK_ALLOWED_ORIGINS: https://hooks.example.invalid
           AI_MODEL: fixture-model
+          EDGE_SUBNET: 10.201.0.0/28
+          EDGE_GATEWAY: 10.201.0.1
         run: |
           docker compose -f docker-compose.yml -f compose.production.yml config --quiet
+          docker compose -f docker-compose.yml -f compose.production.yml -f compose.cloudflare.yml config --quiet
+          docker compose -f compose.browser.yml config --quiet
           docker compose -f docker-compose.yml -f compose.production.yml -f compose.storage.yml -f compose.webhooks.yml -f compose.ai.yml -f compose.rag.yml config --quiet
 
       - name: Validate Caddy configuration
@@ -156,6 +160,7 @@ jobs:
           /repo/scripts/fetch-ocr-assets.sh
           /repo/scripts/verify-postgres-backup.sh
           /repo/scripts/restore-postgres.sh
+          /repo/infra/nginx/browser-only.sh
 
       - name: Test NGINX CSP hash renderer
         run: scripts/test-csp-renderer.sh
