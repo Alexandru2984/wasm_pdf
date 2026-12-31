@@ -1,0 +1,21 @@
+# Explicit opt-in overlay for a dedicated private, unversioned history bucket.
+services:
+  backend:
+    environment:
+      STORAGE_ENABLED: "true"
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-r2}
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:?Set the HTTPS S3 API endpoint}
+      STORAGE_REGION: ${STORAGE_REGION:-auto}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:?Set the private bucket name}
+      STORAGE_RETENTION_DAYS: ${STORAGE_RETENTION_DAYS:-7}
+      STORAGE_ACCESS_KEY_ID_FILE: /run/secrets/storage_access_key_id
+      STORAGE_SECRET_ACCESS_KEY_FILE: /run/secrets/storage_secret_access_key
+    secrets:
+      - storage_access_key_id
+      - storage_secret_access_key
+
+secrets:
+  storage_access_key_id:
+    file: ${SECRETS_DIR:-/etc/wasm-pdf-editor/secrets}/storage_access_key_id
+  storage_secret_access_key:
+    file: ${SECRETS_DIR:-/etc/wasm-pdf-editor/secrets}/storage_secret_access_key

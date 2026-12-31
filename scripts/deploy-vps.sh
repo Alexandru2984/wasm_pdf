@@ -61,6 +61,7 @@ set +a
 [[ $DEPLOY_REQUIRE_BACKUP == true || $DEPLOY_REQUIRE_BACKUP == false ]] || \
   fail "DEPLOY_REQUIRE_BACKUP must be true or false"
 [[ $DEPLOY_DRY_RUN == true || $DEPLOY_DRY_RUN == false ]] || fail "DEPLOY_DRY_RUN must be true or false"
+[[ ${STORAGE_ENABLED:-false} == true || ${STORAGE_ENABLED:-false} == false ]] || fail "STORAGE_ENABLED must be true or false"
 
 BACKEND_IMAGE=$backend_image
 FRONTEND_IMAGE=$frontend_image
@@ -99,6 +100,10 @@ for required_path in \
   [[ -f $staging_dir/$required_path ]] || fail "release is missing regular file $required_path"
 done
 
+if [[ ${STORAGE_ENABLED:-false} == true && ! -f $staging_dir/compose.storage.yml ]]; then
+  fail "release is missing the storage overlay"
+fi
+
 printf '%s\n' "$archive_checksum" >"$staging_dir/.release-archive.sha256"
 printf 'BACKEND_IMAGE=%q\nFRONTEND_IMAGE=%q\n' "$backend_image" "$frontend_image" \
   >"$staging_dir/.deployment-images"
@@ -106,11 +111,16 @@ printf 'BACKEND_IMAGE=%q\nFRONTEND_IMAGE=%q\n' "$backend_image" "$frontend_image
 compose_for() {
   local directory=$1
   shift
+  local -a storage_overlay=()
+  if [[ ${STORAGE_ENABLED:-false} == true && -f $directory/compose.storage.yml ]]; then
+    storage_overlay=(--file "$directory/compose.storage.yml")
+  fi
   docker compose \
     --project-name wasm-pdf-editor \
     --project-directory "$directory" \
     --file "$directory/docker-compose.yml" \
     --file "$directory/compose.production.yml" \
+    "${storage_overlay[@]}" \
     "$@"
 }
 

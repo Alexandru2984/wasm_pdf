@@ -8,6 +8,7 @@ mod http;
 mod maintenance;
 mod metrics;
 mod observability;
+mod storage;
 
 use std::time::Instant;
 
@@ -21,6 +22,7 @@ pub use email::EmailService;
 pub use maintenance::MaintenanceService;
 pub use metrics::Metrics;
 pub use observability::init_tracing;
+pub use storage::StorageService;
 
 /// Shared, cheap-to-clone HTTP application state.
 #[derive(Clone)]
@@ -29,6 +31,7 @@ pub struct AppState {
     pub started_at: Instant,
     pub database: Option<Database>,
     pub auth: Option<AuthService>,
+    pub storage: Option<StorageService>,
 }
 
 impl AppState {
@@ -38,6 +41,7 @@ impl AppState {
             started_at: Instant::now(),
             database: None,
             auth: None,
+            storage: None,
         }
     }
 

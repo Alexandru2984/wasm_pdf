@@ -97,7 +97,19 @@ jobs:
           SMTP_HOST: smtp.example.invalid
           SMTP_USERNAME: ci-account
           SMTP_FROM_ADDRESS: no-reply@example.invalid
-        run: docker compose -f docker-compose.yml -f compose.production.yml config --quiet
+          STORAGE_ENDPOINT: https://example.invalid
+          STORAGE_BUCKET: pdf-history-ci
+        run: |
+          docker compose -f docker-compose.yml -f compose.production.yml config --quiet
+          docker compose -f docker-compose.yml -f compose.production.yml -f compose.storage.yml config --quiet
+
+      - name: Validate Caddy configuration
+        run: >-
+          docker run --rm
+          --env PUBLIC_DOMAIN=pdf.example.invalid
+          --volume "$PWD/infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro"
+          caddy:2.11.3-alpine@sha256:86deaf5e3d3408a6ccec08fbb79989783dd26e206ae10bcf78a801dc8c9ab794
+          caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
       - name: Validate GitHub Actions workflows
         run: >-
@@ -133,7 +145,7 @@ jobs:
           cp infra/examples/deployment.env.example "$environment_file"
           chmod 0600 "$environment_file"
           tar --create --gzip --file "$archive" \
-            docker-compose.yml compose.production.yml infra scripts
+            docker-compose.yml compose.production.yml compose.storage.yml infra scripts
           checksum=$(sha256sum "$archive" | awk '{print $1}')
           DEPLOY_ROOT="$RUNNER_TEMP/deployment-root" \
           DEPLOY_ENV_FILE="$environment_file" \
@@ -195,12 +207,13 @@ jobs:
         if: matrix.image == 'frontend'
         run: docker build --file docker/backend/Dockerfile --tag wasm-pdf-backend:ci .
 
-      - name: Run browser PDF, WebAuthn and authorization E2E
+      - name: Run browser PDF, WebAuthn and private storage E2E
         if: matrix.image == 'frontend'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qpdf poppler-utils fonts-dejavu-core
           scripts/test-browser-e2e.sh wasm-pdf-frontend:ci wasm-pdf-backend:ci
+          E2E_STORAGE_PROVIDER=s3 scripts/test-browser-e2e.sh wasm-pdf-frontend:ci wasm-pdf-backend:ci
 
       - name: Scan image for high and critical vulnerabilities
         run: >-
