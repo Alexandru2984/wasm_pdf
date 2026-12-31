@@ -516,8 +516,7 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Result<&str, AuthError> {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|value| !value.is_empty() && value.len() <= 4_096)
+        .and_then(backend_core::identity::bearer_token)
         .ok_or(AuthError::Unauthorized)
 }
 

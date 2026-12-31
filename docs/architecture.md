@@ -17,9 +17,13 @@ Edge
         ├── current: health, telemetry, metrics and PostgreSQL pool
         ├── current: password auth, device sessions, JWT, rate limits and audit
         ├── current: passkeys, MFA lifecycle and one-time backup codes
-        ├── planned: webhook and AI service adapters
-        ├── planned: optional R2/S3 persistence adapter
+        ├── webhook and AI/RAG service adapters
+        ├── optional R2/S3 persistence adapter
         └── structured logs + OpenMetrics endpoint
+
+Server-WASM (optional local/staging runtime)
+├── backend-core: shared health, identity, telemetry and rate-limit contracts
+└── backend-spin: WASI P2 HTTP, PostgreSQL capabilities and SQLite metrics
 
 Observability
 ├── Prometheus scrapes backend metrics
@@ -41,13 +45,15 @@ Observability
   from arbitrary paths, user IDs or request bodies.
 - Input limits are enforced inside `pdf-engine`, so native tests and WASM builds
   share the same behavior.
-- Native Axum is the primary deployment target. Server-WASM adapters (Spin or
-  WasmEdge) can reuse service modules but require target-specific network,
-  database and AWS SDK adapters.
+- Native Axum is the primary deployment target. A first Spin WASI P2 adapter
+  exposes health, current identity, telemetry and OpenMetrics using shared
+  contracts and host PostgreSQL/SQLite capabilities. [Server-WASM](server-wasm.md)
+  describes the tested scope and remaining adapters.
 - Native readiness checks PostgreSQL with a live query. Migration execution can
   be disabled for deployments that use a separate migration job.
-- Caddy and Axum independently cap request bodies at 1 MiB, and Axum applies a
-  30-second request deadline; PDF bytes never traverse these routes.
+- Caddy and Axum independently cap ordinary API request bodies at 1 MiB, and
+  Axum applies a 30-second request deadline. Explicit storage and integration
+  routes have their own bounded request sizes and deadlines.
 - The frontend image computes CSP hashes for Trunk's generated inline bootstrap
   at build time, so production does not permit arbitrary inline JavaScript.
 
@@ -62,8 +68,6 @@ WebAuthn/passkeys, backup codes and their browser management UI are delivered,
 as are email verification, password recovery and the durable SMTP outbox.
 Browser E2E runs against the frontend, backend and an isolated PostgreSQL
 instance using Chrome’s virtual WebAuthn authenticator. Webhooks,
-AI/RAG and R2/S3 are
-separate production features;
-they must not be advertised as complete until their threat models and
-integration tests are delivered. The ordered delivery and acceptance criteria
+AI/RAG and R2/S3 are separately configurable features with isolated
+integration tests. The ordered delivery and acceptance criteria
 are maintained in [roadmap.md](roadmap.md).

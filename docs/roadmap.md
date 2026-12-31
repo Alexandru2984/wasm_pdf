@@ -99,9 +99,18 @@ vizibile înainte de confirmare.
 
 ## M4 · Runtime server-WASM
 
-Logica de domeniu va fi extrasă din adaptorul Axum în servicii independente de
-transport. Ținta nativă rămâne referința de performanță; Spin/WasmEdge primește
-adaptoare proprii pentru HTTP, secrets, PostgreSQL, S3 și observabilitate.
+Prima verticală M4.1 este implementată: contracte portabile în
+`backend-core`, adaptor HTTP Spin/WASI Preview 2 cu health, identitatea
+curentă (`/api/v1/auth/me`), telemetrie și OpenMetrics. Folosește
+PostgreSQL prin host cu rol dedicat, validare JWT HS256 comună cu Axum,
+rate limiting tranzacțional comun și metrici persistente între invocări.
+Aceeași suită de contract și benchmark rulează local și în CI.
+Vezi [runtime server-WASM](server-wasm.md).
+
+Ținta nativă rămâne referința de performanță și runtime-ul de producție.
+Următoarele verticale vor extinde adaptorul cu lifecycle-ul complet al
+identității, passkeys, S3, webhooks și AI/RAG, inclusiv deadline-uri
+end-to-end și observabilitatea acestor integrări.
 
 Criterii de finalizare:
 

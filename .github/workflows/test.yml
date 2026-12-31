@@ -55,7 +55,7 @@ jobs:
         uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master
         with:
           toolchain: 1.96.0
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,wasm32-wasip2
           components: clippy,rustfmt
 
       - name: Cache Rust build artifacts
@@ -78,6 +78,27 @@ jobs:
 
       - name: Check frontend WASM target
         run: cargo check --package frontend --target wasm32-unknown-unknown --release --locked
+
+      - name: Check and build server-WASM adapter
+        run: |
+          cargo clippy --package backend-spin --target wasm32-wasip2 --locked -- -D warnings
+          cargo build --package backend-spin --target wasm32-wasip2 --release --locked
+          cargo build --package backend --release --locked
+
+      - name: Install verified Spin runtime
+        env:
+          SPIN_VERSION: 4.4.0
+          SPIN_ARCHIVE_SHA256: 883ac911f411e3f41612edca8b280223e7605137943f29d1e2b6b144029b9c8d
+        run: |
+          archive="$RUNNER_TEMP/spin.tar.gz"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$archive" \
+            "https://github.com/spinframework/spin/releases/download/v${SPIN_VERSION}/spin-v${SPIN_VERSION}-linux-amd64.tar.gz"
+          echo "$SPIN_ARCHIVE_SHA256  $archive" | sha256sum --check --strict
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP" spin
+
+      - name: Test native and Spin HTTP contracts and benchmark
+        run: scripts/test-server-wasm.py --spin "$RUNNER_TEMP/spin"
 
   configuration:
     name: Deployment configuration

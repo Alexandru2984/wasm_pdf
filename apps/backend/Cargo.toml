@@ -9,6 +9,7 @@ description = "Low-latency API and integration backend for the PDF editor"
 
 [dependencies]
 anyhow.workspace = true
+backend-core = { path = "../../crates/backend-core" }
 argon2.workspace = true
 aws-sdk-s3 = { version = "1.168.0", default-features = false, features = ["default-https-client", "rt-tokio", "http-1x"] }
 axum.workspace = true

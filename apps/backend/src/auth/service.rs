@@ -1,5 +1,6 @@
+use backend_core::identity::{AccessTokenValidator, ME_QUERY};
 use email_address::EmailAddress;
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use sqlx::postgres::PgDatabaseError;
 use sqlx::{Postgres, Transaction, query, query_as};
 use subtle::ConstantTimeEq;
@@ -13,7 +14,7 @@ use super::crypto::{hash_password, random_token, token_hash, verify_password};
 use super::error::AuthError;
 use super::model::{
     AccessClaims, AuthResponse, LoginOutcome, LoginRequest, MeResponse, PublicUser,
-    RegisterRequest, SessionBundle, SessionUserRecord, UserRecord,
+    RegisterRequest, SessionBundle, UserRecord,
 };
 use super::rate_limit::{RateLimitCategory, RateLimiter};
 
@@ -31,8 +32,7 @@ pub(super) struct RequestContext<'a> {
 pub struct AuthService {
     pub(super) database: Database,
     encoding_key: EncodingKey,
-    decoding_key: DecodingKey,
-    validation: Validation,
+    access_tokens: AccessTokenValidator,
     issuer: String,
     audience: String,
     access_token_seconds: i64,
@@ -56,10 +56,6 @@ impl AuthService {
         config: &AuthConfig,
         email: Option<EmailService>,
     ) -> Result<Self, AuthError> {
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.set_issuer(&[&config.jwt_issuer]);
-        validation.set_audience(&[&config.jwt_audience]);
-        validation.leeway = 5;
         let dummy_password_hash = hash_password(random_token()?).await?;
         let rate_limiter = RateLimiter::new(database.clone(), config.jwt_secret.as_bytes());
         let origin = Url::parse(&config.webauthn_rp_origin).map_err(AuthError::internal)?;
@@ -71,8 +67,11 @@ impl AuthService {
         Ok(Self {
             database,
             encoding_key: EncodingKey::from_secret(config.jwt_secret.as_bytes()),
-            decoding_key: DecodingKey::from_secret(config.jwt_secret.as_bytes()),
-            validation,
+            access_tokens: AccessTokenValidator::new(
+                config.jwt_secret.as_bytes(),
+                &config.jwt_issuer,
+                &config.jwt_audience,
+            ),
             issuer: config.jwt_issuer.clone(),
             audience: config.jwt_audience.clone(),
             access_token_seconds: config.access_token_seconds,
@@ -356,30 +355,29 @@ impl AuthService {
     /// Returns unauthorized or an internal persistence error.
     pub async fn me(&self, access_token: &str) -> Result<MeResponse, AuthError> {
         let claims = self.decode_access_token(access_token)?;
-        let record = query_as::<_, SessionUserRecord>(
-            r"SELECT s.id AS session_id, u.id AS user_id, u.email, u.email_verified_at, u.display_name,
-                      u.status, u.mfa_required, u.token_version
-               FROM sessions s JOIN users u ON u.id = s.user_id
-               WHERE s.id = $1 AND u.id = $2 AND s.revoked_at IS NULL
-                 AND s.expires_at > now() AND s.idle_expires_at > now()",
-        )
-        .bind(claims.sid)
-        .bind(claims.sub)
-        .fetch_optional(self.database.pool())
-        .await
-        .map_err(AuthError::internal)?
-        .ok_or(AuthError::Unauthorized)?;
-        if record.status != "active" || record.token_version != claims.ver {
-            return Err(AuthError::Unauthorized);
-        }
+        let (id, email, email_verified, display_name, mfa_required) =
+            query_as::<_, (Uuid, String, bool, String, bool)>(ME_QUERY)
+                .bind(claims.sid)
+                .bind(claims.sub)
+                .bind(claims.ver)
+                .fetch_optional(self.database.pool())
+                .await
+                .map_err(AuthError::internal)?
+                .ok_or(AuthError::Unauthorized)?;
         Ok(MeResponse {
-            user: PublicUser::from(&record),
+            user: PublicUser {
+                id,
+                email,
+                email_verified,
+                display_name,
+                mfa_required,
+            },
         })
     }
 
     pub(super) fn decode_access_token(&self, token: &str) -> Result<AccessClaims, AuthError> {
-        decode::<AccessClaims>(token, &self.decoding_key, &self.validation)
-            .map(|data| data.claims)
+        self.access_tokens
+            .decode(token)
             .map_err(|_| AuthError::Unauthorized)
     }
 
