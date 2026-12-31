@@ -107,10 +107,17 @@ rate limiting tranzacțional comun și metrici persistente între invocări.
 Aceeași suită de contract și benchmark rulează local și în CI.
 Vezi [runtime server-WASM](server-wasm.md).
 
+M4.2 este implementată pentru lifecycle-ul sesiunilor și profil: refresh
+și logout cu CSRF, emitere JWT în WASI, inventar de dispozitive, revocare
+individuală/globală și actualizare profil. Funcțiile PostgreSQL comune
+serializează mutațiile și scriu auditul atomic, iar contractele sunt
+verificate în ambele runtime-uri, inclusiv curse și rollback de audit.
+
 Ținta nativă rămâne referința de performanță și runtime-ul de producție.
-Următoarele verticale vor extinde adaptorul cu lifecycle-ul complet al
-identității, passkeys, S3, webhooks și AI/RAG, inclusiv deadline-uri
-end-to-end și observabilitatea acestor integrări.
+Următoarele verticale extind adaptorul cu înregistrare și login,
+schimbarea/recuperarea parolei, verificarea email, ștergerea contului,
+passkeys, S3, webhooks și AI/RAG, inclusiv deadline-uri end-to-end și
+observabilitatea acestor integrări.
 
 Criterii de finalizare:
 

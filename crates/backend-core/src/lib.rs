@@ -2,6 +2,7 @@
 
 pub mod identity;
 pub mod rate_limit;
+pub mod sessions;
 pub mod telemetry;
 
 use serde::Serialize;

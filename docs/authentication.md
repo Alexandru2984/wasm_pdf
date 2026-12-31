@@ -9,7 +9,8 @@ Parolele folosesc Argon2id v1.3 cu parametri fixați explicit la 19 MiB memorie,
 2 iterații și un lane, plus un salt aleator per parolă. JWT-urile sunt semnate
 HS256 cu o cheie aleatoare de minimum 256 biți; tokenurile opace de sesiune și
 CSRF au câte 256 biți de entropie și în PostgreSQL rămâne numai SHA-256-ul lor.
-Comparația CSRF este constant-time. Linkurile de cont și scope-urile rate
+Refresh-ul compară digesturile CSRF în timp constant, iar logout-ul verifică
+ambele digesturi în mutația atomică. Linkurile de cont și scope-urile rate
 limiterului folosesc HMAC-SHA-256 cu separare de domeniu.
 
 ## Fluxuri
@@ -40,6 +41,15 @@ Clientul păstrează JWT-ul numai în memorie. Tokenul CSRF rămâne în
 `sessionStorage` pentru restaurarea aceleiași file după reload, iar cookie-ul de
 sesiune este `HttpOnly` și nu este accesibil JavaScript-ului. Sesiunea este
 rotită periodic înainte de expirarea JWT-ului.
+
+Adaptorul experimental Spin/WASI Preview 2 și Axum partajează emiterea și
+validarea JWT, cookie-urile, CSRF, rate limiting și operațiile de sesiune
+și profil. Migrarea `202607140010_session_lifecycle.sql` centralizează
+mutațiile PostgreSQL atomice cu audit și lock-uri pe utilizator/sesiune.
+Refresh-ul unui dispozitiv și revocarea concurentă a celorlalte sesiuni
+sunt serializate. Suita de contract din
+[runtime server-WASM](server-wasm.md) verifică interoperabilitatea,
+rollback-ul auditului și izolarea conturilor.
 
 ## Proprietăți de securitate
 

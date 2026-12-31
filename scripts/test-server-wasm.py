@@ -7,6 +7,7 @@ from contextlib import closing
 import hashlib
 import hmac
 import http.client
+from http.cookies import SimpleCookie
 import json
 import os
 import pathlib
@@ -22,7 +23,15 @@ import time
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ME = "/api/v1/auth/me"
+AUTH = "/api/v1/auth"
+ME = AUTH + "/me"
+REFRESH = AUTH + "/refresh"
+LOGOUT = AUTH + "/logout"
+PROFILE = AUTH + "/profile"
+SESSIONS = AUTH + "/sessions"
+REVOKE_OTHERS = SESSIONS + "/others/revoke"
+SESSION_DAYS = 14
+ACCESS_SECONDS = 600
 TELEMETRY = "/api/v1/telemetry/pdf-operations"
 
 
@@ -83,14 +92,50 @@ def stop(process):
             process.wait()
 
 
-def register(native_port, name):
-    status, _, body = request(native_port, "/api/v1/auth/register", method="POST",
-                              headers={"content-type": "application/json"},
-                              body=payload({"email": f"{uuid.uuid4()}@example.test",
-                                            "display_name": name,
-                                            "password": secrets.token_hex(24)}))
-    assert status == 201, f"registration failed ({status})"
-    return json.loads(body)
+def session_from_response(result, expected=200):
+    status, headers, body = result
+    assert status == expected, f"session response failed ({status}): {body[:200]!r}"
+    assert headers["cache-control"] == "no-store, max-age=0"
+    assert headers["pragma"] == "no-cache"
+    jar = SimpleCookie()
+    jar.load(headers["set-cookie"])
+    cookie = jar["pdf_editor_session"]
+    assert cookie["path"] == AUTH
+    assert cookie["secure"] and cookie["httponly"] and cookie["samesite"].lower() == "strict"
+    assert int(cookie["max-age"]) == SESSION_DAYS * 86400
+    session = json.loads(body)
+    assert session["expires_in"] == ACCESS_SECONDS and session["token_type"] == "Bearer"
+    assert len(cookie.value) == 43 and len(session["csrf_token"]) == 43
+    data = claims(session["access_token"])
+    assert data["exp"] - data["iat"] == ACCESS_SECONDS
+    session["cookie"] = f"pdf_editor_session={cookie.value}"
+    return session
+
+
+def register(native_port, name, password=None):
+    return session_from_response(request(native_port, AUTH + "/register", method="POST",
+        headers={"content-type": "application/json"},
+        body=payload({"email": f"{uuid.uuid4()}@example.test", "display_name": name,
+                      "password": password or secrets.token_hex(24)})), 201)
+
+
+def login(native_port, email, password, agent):
+    return session_from_response(request(native_port, AUTH + "/login", method="POST",
+        headers={"content-type": "application/json", "user-agent": agent,
+                 "x-forwarded-for": "192.0.2.42"},
+        body=payload({"email": email, "password": password})))
+
+
+def credentials(session):
+    return {"cookie": session["cookie"], "x-csrf-token": session["csrf_token"]}
+
+
+def sid(session):
+    return str(uuid.UUID(claims(session["access_token"])["sid"]))
+
+
+def uid(session):
+    return str(uuid.UUID(session["user"]["id"]))
 
 
 def bearer(token):
@@ -116,7 +161,7 @@ def paired(ports, route, expected, **kwargs):
         assert status == expected, f"{route}: expected {expected}, received {status}: {body[:300]!r}"
         assert headers.get("x-robots-tag") == "noindex, nofollow"
         assert headers.get("x-request-id"), f"missing correlation ID for {route}"
-        if route == ME:
+        if route.startswith(AUTH + "/"):
             assert headers.get("cache-control") == "no-store, max-age=0"
             assert headers.get("pragma") == "no-cache"
     return results
@@ -168,6 +213,210 @@ def identity_contract(ports, secret, sql):
     paired(ports, ME, 200, headers=bearer(bob["access_token"]))
     print("Identity contract: native JWTs, signature/algorithm, issuer, audience, session owner, MFA, expiration, version and revocation passed", flush=True)
     return bob["access_token"]
+
+
+def lifecycle_contract(ports, secret, sql):
+    native, spin = ports
+    password = secrets.token_hex(24)
+    actor = register(native, "Lifecycle Alice", password)
+    stranger = register(native, "Lifecycle Bob")
+    user_id = uid(actor)
+    actor_id = sid(actor)
+    auth = bearer(actor["access_token"])
+    email = actor["user"]["email"]
+
+    def list_sessions(session):
+        results = paired(ports, SESSIONS, 200, headers=bearer(session["access_token"]))
+        first, second = (json.loads(body)["sessions"] for _, _, body in results)
+        assert first == second, "session rows, order and RFC3339 timestamps differ"
+        assert first[0]["id"] == sid(session) and first[0]["current"]
+        return first
+
+    def audit(event):
+        return int(sql(f"SELECT count(*) FROM audit_events WHERE user_id = '{user_id}' AND event_type = '{event}'"))
+
+    def refresh(p, session):
+        return request(p, REFRESH, method="POST", headers=credentials(session))
+
+    # Session inventory is identical, and another tenant sees only its own.
+    device = login(native, email, password, "Lifecycle browser")
+    rows = list_sessions(actor)
+    assert {row["id"] for row in rows} == {actor_id, sid(device)}
+    assert rows[1]["user_agent"] == "Lifecycle browser"
+    assert rows[1]["ip_address"] == "192.0.2.42"
+    assert all(row["created_at"].endswith("Z") and row["expires_at"].endswith("Z") for row in rows)
+    assert [row["id"] for row in list_sessions(stranger)] == [sid(stranger)]
+    paired(ports, SESSIONS, 401)
+
+    # Profile mutations are visible across adapters and audited once each.
+    for p, label in ((spin, "  Updated in Spin  "), (native, "Updated in Axum")):
+        result = request(p, PROFILE, method="PUT",
+                         headers={**auth, "content-type": "application/json"},
+                         body=payload({"display_name": label}))
+        assert result[0] == 200 and json.loads(result[2])["user"]["display_name"] == label.strip()
+        statuses = paired(ports, ME, 200, headers=auth)
+        assert all(json.loads(body)["user"]["display_name"] == label.strip()
+                   for _, _, body in statuses)
+    assert audit("auth.profile_updated") == 2
+    invalid_profile = {"content-type": "application/json"}
+    paired(ports, PROFILE, 400, method="PUT", headers={**auth, **invalid_profile},
+           body=payload({"display_name": "A"}))
+    paired(ports, PROFILE, 401, method="PUT", headers=invalid_profile,
+           body=payload({"display_name": "A"}))
+    assert audit("auth.profile_updated") == 2
+
+    # Incorrect CSRF and missing credentials leave the active session untouched.
+    paired(ports, REFRESH, 401, method="POST")
+    paired(ports, REFRESH, 403, method="POST", headers={"cookie": device["cookie"]})
+    paired(ports, REFRESH, 403, method="POST",
+           headers={**credentials(device), "x-csrf-token": "wrong"})
+    paired(ports, LOGOUT, 403, method="POST",
+           headers={**credentials(device), "x-csrf-token": "wrong"})
+    paired(ports, ME, 200, headers=bearer(device["access_token"]))
+    assert audit("auth.refresh") == 0
+
+    # Force audit insertion to fail. Neither adapter may revoke the predecessor
+    # or expose a successor if any write in the transaction fails.
+    sql("""CREATE FUNCTION public.fixture_reject_refresh_audit() RETURNS trigger
+          LANGUAGE plpgsql AS $$ BEGIN
+          IF NEW.event_type = 'auth.refresh' THEN RAISE EXCEPTION 'fixture audit rejection'; END IF;
+          RETURN NEW; END $$""")
+    sql("""CREATE TRIGGER fixture_reject_refresh_audit BEFORE INSERT ON audit_events
+          FOR EACH ROW EXECUTE FUNCTION public.fixture_reject_refresh_audit()""")
+    try:
+        paired(ports, REFRESH, 500, method="POST", headers=credentials(device))
+        paired(ports, ME, 200, headers=bearer(device["access_token"]))
+        assert audit("auth.refresh") == 0
+        assert {row["id"] for row in list_sessions(actor)} == {actor_id, sid(device)}
+    finally:
+        sql("DROP TRIGGER fixture_reject_refresh_audit ON audit_events")
+        sql("DROP FUNCTION public.fixture_reject_refresh_audit()")
+
+    rotated = session_from_response(refresh(spin, device))
+    assert sid(rotated) != sid(device) and rotated["cookie"] != device["cookie"]
+    assert rotated["csrf_token"] != device["csrf_token"]
+    paired(ports, ME, 200, headers=bearer(rotated["access_token"]))
+    paired(ports, ME, 401, headers=bearer(device["access_token"]))
+    paired(ports, REFRESH, 401, method="POST", headers=credentials(device))
+    assert audit("auth.refresh") == 1
+    # The fresh JWT signed inside WASI can be consumed and rotated by Axum.
+    native_rotated = session_from_response(refresh(native, rotated))
+    paired(ports, ME, 200, headers=bearer(native_rotated["access_token"]))
+    paired(ports, ME, 401, headers=bearer(rotated["access_token"]))
+    assert audit("auth.refresh") == 2
+
+    # Race native and WASM refreshes of one cookie. Only one mutation commits.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        race = list(pool.map(lambda p: refresh(p, native_rotated), ports))
+    assert sorted(result[0] for result in race) == [200, 401], [r[0] for r in race]
+    winner = session_from_response(next(result for result in race if result[0] == 200))
+    assert audit("auth.refresh") == 3
+    assert {row["id"] for row in list_sessions(actor)} == {actor_id, sid(winner)}
+    paired(ports, ME, 401, headers=bearer(native_rotated["access_token"]))
+    paired(ports, ME, 200, headers=bearer(winner["access_token"]))
+
+    # All revocations are owner constrained, including an explicit invalid UUID.
+    paired(ports, SESSIONS + "/invalid", 400, method="DELETE", headers=auth)
+    paired(ports, SESSIONS + "/" + actor_id, 400, method="DELETE", headers=auth)
+    paired(ports, SESSIONS + "/" + sid(stranger), 404, method="DELETE", headers=auth)
+    paired(ports, SESSIONS + "/" + str(uuid.uuid4()), 404, method="DELETE", headers=auth)
+    assert audit("auth.session_revoked") == 0
+    assert request(spin, SESSIONS + "/" + sid(winner), method="DELETE", headers=auth)[0] == 204
+    paired(ports, ME, 401, headers=bearer(winner["access_token"]))
+    paired(ports, ME, 200, headers=bearer(stranger["access_token"]))
+    assert audit("auth.session_revoked") == 1
+
+    # Logout of a valid session issues an expiring cookie and invalidates JWTs in both adapters.
+    logout_device = login(native, email, password, "Logout device")
+    status, headers, body = request(spin, LOGOUT, method="POST", headers=credentials(logout_device))
+    assert status == 204 and not body
+    removed = SimpleCookie()
+    removed.load(headers["set-cookie"])
+    cookie = removed["pdf_editor_session"]
+    assert cookie["max-age"] == "0" and cookie["path"] == AUTH
+    assert cookie["secure"] and cookie["httponly"] and cookie["samesite"].lower() == "strict"
+    paired(ports, ME, 401, headers=bearer(logout_device["access_token"]))
+    paired(ports, LOGOUT, 403, method="POST", headers=credentials(logout_device))
+    assert audit("auth.logout") == 1
+
+    # Logout and refresh acquire the same account-first lock. Depending on
+    # which consumes the original cookie, only the matching transition wins.
+    race_device = login(native, email, password, "Logout rotation race")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        rotating = pool.submit(refresh, spin, race_device)
+        logging_out = pool.submit(request, native, LOGOUT, method="POST", headers=credentials(race_device))
+        rotated_race, logged_out_race = rotating.result(), logging_out.result()
+    assert (rotated_race[0], logged_out_race[0]) in ((200, 403), (401, 204))
+    paired(ports, ME, 401, headers=bearer(race_device["access_token"]))
+    if rotated_race[0] == 200:
+        race_successor = session_from_response(rotated_race)
+        paired(ports, ME, 200, headers=bearer(race_successor["access_token"]))
+
+    # Refresh must reject an expired cookie, independently of access JWT age.
+    expired_device = login(native, email, password, "Expired device")
+    sql(f"UPDATE sessions SET created_at=now()-interval '2 days', idle_expires_at=now()-interval '1 day' WHERE id='{sid(expired_device)}'")
+    paired(ports, REFRESH, 401, method="POST", headers=credentials(expired_device))
+
+    # The refresh rate bucket is shared, scoped by the opaque cookie itself.
+    limited_device = login(native, email, password, "Rate limited device")
+    if int(time.time()) % 60 >= 54:
+        time.sleep(61 - int(time.time()) % 60)
+    start = int(time.time()) // 60 * 60
+    opaque = limited_device["cookie"].split("=", 1)[1]
+    digest = hmac.new(secret.encode(), b"pdf-editor-rate-limit-v1\0refresh_session\0" + opaque.encode(), hashlib.sha256).hexdigest()
+    sql(f"INSERT INTO rate_limit_buckets (scope_hash, category, window_start, request_count, expires_at) VALUES (decode('{digest}','hex'), 'refresh_session', to_timestamp({start}), 59, to_timestamp({start + 120}))")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        limited_race = list(pool.map(lambda p: refresh(p, limited_device), ports))
+    assert sorted(result[0] for result in limited_race) == [200, 429]
+    limited_successor = session_from_response(next(result for result in limited_race if result[0] == 200))
+    limited_response = next(result for result in limited_race if result[0] == 429)
+    assert int(limited_response[1]["retry-after"]) > 0
+    assert json.loads(limited_response[2])["error"]["code"] == "rate_limited"
+
+    # Start revocation while rotation deliberately holds the account lock with
+    # a newly inserted, uncommitted successor. The later statement must observe
+    # the fresh snapshot after the lock is released and revoke that successor.
+    concurrent_device = login(native, email, password, "Concurrent rotation")
+    sql("""CREATE FUNCTION public.fixture_hold_refresh_audit() RETURNS trigger
+          LANGUAGE plpgsql AS $$ BEGIN
+          IF NEW.event_type = 'auth.refresh' THEN PERFORM pg_sleep(1); END IF;
+          RETURN NEW; END $$""")
+    sql("""CREATE TRIGGER fixture_hold_refresh_audit BEFORE INSERT ON audit_events
+          FOR EACH ROW EXECUTE FUNCTION public.fixture_hold_refresh_audit()""")
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            rotation = pool.submit(refresh, native, concurrent_device)
+            for _ in range(40):
+                if sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE '%auth_rotate_session%'") == "1":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError("rotation did not reach the locked audit fixture")
+            revocation = pool.submit(request, spin, REVOKE_OTHERS, method="POST", headers=auth)
+            rotated_result, revoked_result = rotation.result(), revocation.result()
+        assert rotated_result[0] == 200 and revoked_result[0] == 204
+        successor = session_from_response(rotated_result)
+        paired(ports, ME, 401, headers=bearer(successor["access_token"]))
+        paired(ports, ME, 401, headers=bearer(limited_successor["access_token"]))
+    finally:
+        sql("DROP TRIGGER fixture_hold_refresh_audit ON audit_events")
+        sql("DROP FUNCTION public.fixture_hold_refresh_audit()")
+    paired(ports, ME, 401, headers=bearer(concurrent_device["access_token"]))
+    assert [row["id"] for row in list_sessions(actor)] == [actor_id]
+    assert audit("auth.other_sessions_revoked") == 1
+    # Axum uses the same atomic revocation path, including an empty device set.
+    assert request(native, REVOKE_OTHERS, method="POST", headers=auth)[0] == 204
+    assert audit("auth.other_sessions_revoked") == 2
+    for p in ports:
+        status, _, body = request(p, "/metrics")
+        assert status == 200 and actor_id.encode() not in body and sid(winner).encode() not in body
+    assert metric(request(spin, "/metrics")[2], "pdf_editor_http_requests_total",
+                  {"method": "DELETE", "route": SESSIONS + "/{session_id}", "status": "204"}) == 1
+
+    # No raw session or access tokens may be persisted in audit events.
+    assert sql(f"SELECT count(*) FROM audit_events WHERE user_id = '{user_id}' AND metadata <> '{{}}'::jsonb") == "0"
+    print("Session lifecycle: cookies and CSRF, native/Spin JWT rotation, audit rollback, session inventory, tenant-scoped revocation, logout and rotation race passed", flush=True)
+    return actor["access_token"], [rotated["cookie"].split("=", 1)[1], rotated["csrf_token"], winner["access_token"]]
 
 
 def metric(body, name, labels):
@@ -345,7 +594,9 @@ def main():
             # The WASM adapter can resolve identity and enforce rate limits but
             # has no access to password hashes, credentials or schema DDL.
             for query in ("SELECT password_hash FROM users", "SELECT * FROM webauthn_credentials",
-                          "CREATE TABLE forbidden_spin_ddl (id int)"):
+                          "CREATE TABLE forbidden_spin_ddl (id int)",
+                          "UPDATE users SET token_version=99", "DELETE FROM sessions",
+                          "SELECT * FROM audit_events"):
                 denied = subprocess.run(["docker", "exec", "-e", f"PGPASSWORD={spin_password}", db_name,
                                          "psql", "-h", "127.0.0.1", "-U", "pdf_editor_spin", "-d", "pdf_editor",
                                          "-v", "ON_ERROR_STOP=1", "-c", query],
@@ -355,12 +606,14 @@ def main():
             native_port, spin_port = port(), port()
             native_env = {**env, "DATABASE_URL": runtime_url, "RUN_MIGRATIONS": "false",
                           "APP_HOST": "127.0.0.1", "APP_PORT": str(native_port), "JWT_SECRET": jwt_secret,
-                          "COOKIE_SECURE": "false", "WEBAUTHN_RP_ID": "localhost",
+                          "COOKIE_SECURE": "true", "ACCESS_TOKEN_SECONDS": str(ACCESS_SECONDS),
+                          "SESSION_DAYS": str(SESSION_DAYS), "WEBAUTHN_RP_ID": "localhost",
                           "WEBAUTHN_RP_ORIGIN": f"http://localhost:{native_port}", "EMAIL_DELIVERY_ENABLED": "false"}
             native, native_cold = launch([str(args.backend)], native_env, work / "native.log", native_port)
             spin_env = {**env, "SPIN_VARIABLE_DATABASE_URL": spin_url,
                         "SPIN_VARIABLE_DATABASE_HOST": f"127.0.0.1:{db_port}",
-                        "SPIN_VARIABLE_JWT_SECRET": jwt_secret, "SPIN_VARIABLE_STARTED_AT_UNIX": str(int(time.time()))}
+                        "SPIN_VARIABLE_JWT_SECRET": jwt_secret, "SPIN_VARIABLE_STARTED_AT_UNIX": str(int(time.time())),
+                        "SPIN_VARIABLE_ACCESS_TOKEN_SECONDS": str(ACCESS_SECONDS), "SPIN_VARIABLE_SESSION_DAYS": str(SESSION_DAYS)}
             (work / "spin-temp").mkdir()
             spin, spin_cold = launch([spin_binary, "up", "--from", str(ROOT / "spin.toml"),
                                       "--listen", f"127.0.0.1:{spin_port}", "--state-dir", str(work / "state"),
@@ -373,6 +626,7 @@ def main():
                                 "-v", "ON_ERROR_STOP=1", "-Atc", statement], capture=True).strip()
             health_contract(ports)
             access = identity_contract(ports, jwt_secret, sql)
+            lifecycle_access, lifecycle_secrets = lifecycle_contract(ports, jwt_secret, sql)
             telemetry_contract(ports, jwt_secret, sql)
             timeout_contract(ports)
             results = {"spin_version": spin_version, "platform": platform.platform(),
@@ -381,7 +635,8 @@ def main():
                        "wasm_bytes": wasm.stat().st_size, "native_bytes": args.backend.stat().st_size}
             for name, process, p, cold in (("axum", native, native_port, native_cold), ("spin", spin, spin_port, spin_cold)):
                 results[name] = {"cold_ready_ms": cold, "live": latency(p, "/health/live", {}),
-                                 "me": latency(p, ME, bearer(access)), "rss_kib": rss_kib(process.pid)}
+                                 "me": latency(p, ME, bearer(access)),
+                                 "sessions": latency(p, SESSIONS, bearer(lifecycle_access)), "rss_kib": rss_kib(process.pid)}
             args.benchmark.write_text(json.dumps(results, indent=2) + "\n")
             print(json.dumps(results, indent=2), flush=True)
             command(["docker", "stop", db_name], capture=True)
@@ -389,10 +644,11 @@ def main():
             for _, _, body in paired(ports, "/health/ready", 503):
                 assert json.loads(body)["status"] == "not_ready"
             paired(ports, ME, 500, headers=bearer(access))
+            paired(ports, SESSIONS, 500, headers=bearer(lifecycle_access))
             print("Database outage: liveness, readiness and authentication fail-closed passed", flush=True)
             spin_log = (work / "spin.log").read_text(errors="replace")
             assert '"request_id":"server-wasm-contract"' in spin_log
-            for sensitive in (jwt_secret, spin_password, access):
+            for sensitive in (jwt_secret, spin_password, access, lifecycle_access, *lifecycle_secrets):
                 assert sensitive not in spin_log, "sensitive configuration or access token in Spin logs"
             print("Server-WASM contract tests passed", flush=True)
         except BaseException:

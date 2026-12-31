@@ -96,6 +96,14 @@ impl Database {
                    EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', runtime_role);
                    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', runtime_role);
                    EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %I', runtime_role);
+                   EXECUTE format('GRANT EXECUTE ON FUNCTION
+                       public.auth_lock_actor(uuid,uuid,integer),
+                       public.auth_rotate_session(uuid,uuid,integer,bytea,bytea,uuid,bytea,bytea,timestamptz,timestamptz,uuid,text,text),
+                       public.auth_logout_session(bytea,bytea,uuid,text,text),
+                       public.auth_revoke_session(uuid,uuid,integer,uuid,uuid,text,text),
+                       public.auth_revoke_other_sessions(uuid,uuid,integer,uuid,text,text),
+                       public.auth_update_profile(uuid,uuid,integer,text,uuid,text,text)
+                       TO %I', runtime_role);
                    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', runtime_role);
                    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO %I', runtime_role);
                    EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', runtime_role, '30s');

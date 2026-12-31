@@ -1,3 +1,7 @@
+use backend_core::sessions::{
+    LIST_SESSIONS, REVOKE_OTHERS, REVOKE_SESSION, RevokeOutcome, SELF_REVOKE, SessionSummary,
+    UPDATE_PROFILE, truncate,
+};
 use sqlx::{query, query_as, query_scalar};
 use uuid::Uuid;
 
@@ -5,7 +9,7 @@ use super::crypto::{hash_password, verify_password};
 use super::error::AuthError;
 use super::model::{
     ChangePasswordRequest, MeResponse, PasswordConfirmationRequest, PublicUser, SessionBundle,
-    SessionListResponse, SessionSummary, UpdateProfileRequest, UserRecord,
+    SessionListResponse, UpdateProfileRequest, UserRecord,
 };
 use super::service::{
     AuthService, RequestContext, insert_audit, validate_display_name, validate_password,
@@ -17,21 +21,36 @@ impl AuthService {
         &self,
         access_token: &str,
     ) -> Result<SessionListResponse, AuthError> {
-        let (claims, user) = self.authenticated_user(access_token).await?;
-        let sessions = query_as::<_, SessionSummary>(
-            r"SELECT id, id = $2 AS current, user_agent,
-                      host(ip_address) AS ip_address, created_at, last_seen_at,
-                      expires_at, idle_expires_at
-               FROM sessions
-               WHERE user_id = $1 AND revoked_at IS NULL
-                 AND expires_at > now() AND idle_expires_at > now()
-               ORDER BY current DESC, last_seen_at DESC",
-        )
-        .bind(user.id)
+        let claims = self.decode_access_token(access_token)?;
+        let rows = query_as::<
+            _,
+            (
+                Uuid,
+                bool,
+                Option<String>,
+                Option<String>,
+                i64,
+                i64,
+                i64,
+                i64,
+            ),
+        >(LIST_SESSIONS)
         .bind(claims.sid)
+        .bind(claims.sub)
+        .bind(claims.ver)
         .fetch_all(self.database.pool())
         .await
         .map_err(AuthError::internal)?;
+        if rows.is_empty() {
+            return Err(AuthError::Unauthorized);
+        }
+        let sessions = rows
+            .into_iter()
+            .map(|(id, current, agent, ip, created, seen, expires, idle)| {
+                SessionSummary::from_micros(id, current, agent, ip, [created, seen, expires, idle])
+                    .map_err(AuthError::internal)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(SessionListResponse { sessions })
     }
 
@@ -42,41 +61,25 @@ impl AuthService {
         session_id: Uuid,
         context: RequestContext<'_>,
     ) -> Result<(), AuthError> {
-        let (claims, user) = self.authenticated_user(access_token).await?;
-        if session_id == claims.sid {
-            return Err(AuthError::Validation(
-                "Use the logout endpoint to revoke the current session.",
-            ));
-        }
-        let mut transaction = self
-            .database
-            .pool()
-            .begin()
+        let claims = self.decode_access_token(access_token)?;
+        let outcome: String = query_scalar(REVOKE_SESSION)
+            .bind(claims.sid)
+            .bind(claims.sub)
+            .bind(claims.ver)
+            .bind(session_id)
+            .bind(Uuid::new_v4())
+            .bind(context.ip_address)
+            .bind(context.user_agent.map(|value| truncate(value, 512)))
+            .fetch_one(self.database.pool())
             .await
             .map_err(AuthError::internal)?;
-        let result = query(
-            r"UPDATE sessions SET revoked_at = now()
-               WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
-        )
-        .bind(session_id)
-        .bind(user.id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(AuthError::internal)?;
-        if result.rows_affected() != 1 {
-            return Err(AuthError::NotFound);
+        match RevokeOutcome::parse(&outcome) {
+            Some(RevokeOutcome::Revoked) => Ok(()),
+            Some(RevokeOutcome::CurrentSession) => Err(AuthError::Validation(SELF_REVOKE)),
+            Some(RevokeOutcome::Unauthorized) => Err(AuthError::Unauthorized),
+            Some(RevokeOutcome::Missing) => Err(AuthError::NotFound),
+            None => Err(AuthError::internal("unexpected revoke result")),
         }
-        insert_audit(
-            &mut transaction,
-            Some(user.id),
-            Some(claims.sid),
-            "auth.session_revoked",
-            "success",
-            context,
-        )
-        .await?;
-        transaction.commit().await.map_err(AuthError::internal)?;
-        Ok(())
     }
 
     /// Revoke all sessions except the one represented by the access token.
@@ -85,33 +88,22 @@ impl AuthService {
         access_token: &str,
         context: RequestContext<'_>,
     ) -> Result<(), AuthError> {
-        let (claims, user) = self.authenticated_user(access_token).await?;
-        let mut transaction = self
-            .database
-            .pool()
-            .begin()
+        let claims = self.decode_access_token(access_token)?;
+        let revoked: bool = query_scalar(REVOKE_OTHERS)
+            .bind(claims.sid)
+            .bind(claims.sub)
+            .bind(claims.ver)
+            .bind(Uuid::new_v4())
+            .bind(context.ip_address)
+            .bind(context.user_agent.map(|value| truncate(value, 512)))
+            .fetch_one(self.database.pool())
             .await
             .map_err(AuthError::internal)?;
-        query(
-            r"UPDATE sessions SET revoked_at = now()
-               WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
-        )
-        .bind(user.id)
-        .bind(claims.sid)
-        .execute(&mut *transaction)
-        .await
-        .map_err(AuthError::internal)?;
-        insert_audit(
-            &mut transaction,
-            Some(user.id),
-            Some(claims.sid),
-            "auth.other_sessions_revoked",
-            "success",
-            context,
-        )
-        .await?;
-        transaction.commit().await.map_err(AuthError::internal)?;
-        Ok(())
+        if revoked {
+            Ok(())
+        } else {
+            Err(AuthError::Unauthorized)
+        }
     }
 
     /// Change the password, invalidate every existing token and create a new session.
@@ -181,37 +173,35 @@ impl AuthService {
         request: UpdateProfileRequest,
         context: RequestContext<'_>,
     ) -> Result<MeResponse, AuthError> {
-        let (claims, user) = self.authenticated_user(access_token).await?;
-        let display_name = validate_display_name(&request.display_name)?;
-        let mut transaction = self
-            .database
-            .pool()
-            .begin()
-            .await
-            .map_err(AuthError::internal)?;
-        let updated = query_as::<_, UserRecord>(
-            r"UPDATE users SET display_name = $2, updated_at = now()
-               WHERE id = $1
-               RETURNING id, email, email_verified_at, display_name, password_hash, status, mfa_required,
-                         token_version, failed_login_attempts, locked_until",
-        )
-        .bind(user.id)
-        .bind(display_name)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(AuthError::internal)?;
-        insert_audit(
-            &mut transaction,
-            Some(user.id),
-            Some(claims.sid),
-            "auth.profile_updated",
-            "success",
-            context,
-        )
-        .await?;
-        transaction.commit().await.map_err(AuthError::internal)?;
+        let claims = self.decode_access_token(access_token)?;
+        let display_name = match validate_display_name(&request.display_name) {
+            Ok(name) => name,
+            Err(error) => {
+                self.active_profile(&claims).await?;
+                return Err(error);
+            }
+        };
+        let (id, email, email_verified, display_name, mfa_required) =
+            query_as::<_, (Uuid, String, bool, String, bool)>(UPDATE_PROFILE)
+                .bind(claims.sid)
+                .bind(claims.sub)
+                .bind(claims.ver)
+                .bind(display_name)
+                .bind(Uuid::new_v4())
+                .bind(context.ip_address)
+                .bind(context.user_agent.map(|value| truncate(value, 512)))
+                .fetch_optional(self.database.pool())
+                .await
+                .map_err(AuthError::internal)?
+                .ok_or(AuthError::Unauthorized)?;
         Ok(MeResponse {
-            user: PublicUser::from(&updated),
+            user: PublicUser {
+                id,
+                email,
+                email_verified,
+                display_name,
+                mfa_required,
+            },
         })
     }
 

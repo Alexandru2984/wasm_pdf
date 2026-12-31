@@ -3,7 +3,7 @@ spin_manifest_version = 2
 [application]
 name = "wasm-pdf-backend"
 version = "0.1.0"
-description = "Portable health, current identity and telemetry API"
+description = "Portable health, identity, session lifecycle and telemetry API"
 
 [variables]
 database_url = { required = true, secret = true }
@@ -11,6 +11,9 @@ database_host = { required = true }
 jwt_secret = { required = true, secret = true }
 jwt_issuer = { default = "wasm-pdf-editor" }
 jwt_audience = { default = "wasm-pdf-editor-web" }
+access_token_seconds = { default = "900" }
+session_days = { default = "30" }
+cookie_secure = { default = "true" }
 started_at_unix = { required = true }
 
 [[trigger.http]]
@@ -27,6 +30,9 @@ database_url = "{{ database_url }}"
 jwt_secret = "{{ jwt_secret }}"
 jwt_issuer = "{{ jwt_issuer }}"
 jwt_audience = "{{ jwt_audience }}"
+access_token_seconds = "{{ access_token_seconds }}"
+session_days = "{{ session_days }}"
+cookie_secure = "{{ cookie_secure }}"
 started_at_unix = "{{ started_at_unix }}"
 
 [component.backend.build]
