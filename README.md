@@ -19,6 +19,10 @@ la interfață până la motorul PDF și observabilitate.
 
 ## Ce este funcțional
 
+- webhook-uri opționale semnate pentru evenimentele istoricului privat, cu
+  HMAC-SHA256, outbox tranzacțional, retry și protecție SSRF. Configurarea și
+  contractul receptorului sunt în [documentația webhook](docs/signed-webhooks.md).
+
 - istoric privat opțional în R2/S3, pentru conturi cu email verificat, cu
   activare explicită, salvare per rezultat, cote, retenție și ștergere verificată.
   Configurarea și modelul de securitate sunt descrise în
@@ -441,7 +445,7 @@ imaginilor rămâne intenționat rezultatul final al pipeline-ului.
   nativ existent nu trebuie prezentat drept componentă server-WASM.
 
 Vezi [roadmap-ul](docs/roadmap.md) pentru integrările backend rămase,
-webhooks, AI/RAG și criteriile de finalizare. Verdictul și precondițiile de
+AI/RAG, observabilitate pentru integrări și criteriile de finalizare. Verdictul și precondițiile de
 go-live sunt în [auditul de securitate](docs/security-audit-2026-07-14.md).
 
 ## Licență

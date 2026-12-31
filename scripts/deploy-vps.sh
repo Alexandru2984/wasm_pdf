@@ -62,6 +62,7 @@ set +a
   fail "DEPLOY_REQUIRE_BACKUP must be true or false"
 [[ $DEPLOY_DRY_RUN == true || $DEPLOY_DRY_RUN == false ]] || fail "DEPLOY_DRY_RUN must be true or false"
 [[ ${STORAGE_ENABLED:-false} == true || ${STORAGE_ENABLED:-false} == false ]] || fail "STORAGE_ENABLED must be true or false"
+[[ ${WEBHOOKS_ENABLED:-false} == true || ${WEBHOOKS_ENABLED:-false} == false ]] || fail "WEBHOOKS_ENABLED must be true or false"
 
 BACKEND_IMAGE=$backend_image
 FRONTEND_IMAGE=$frontend_image
@@ -104,6 +105,10 @@ if [[ ${STORAGE_ENABLED:-false} == true && ! -f $staging_dir/compose.storage.yml
   fail "release is missing the storage overlay"
 fi
 
+if [[ ${WEBHOOKS_ENABLED:-false} == true && ! -f $staging_dir/compose.webhooks.yml ]]; then
+  fail "release is missing the webhook overlay"
+fi
+
 printf '%s\n' "$archive_checksum" >"$staging_dir/.release-archive.sha256"
 printf 'BACKEND_IMAGE=%q\nFRONTEND_IMAGE=%q\n' "$backend_image" "$frontend_image" \
   >"$staging_dir/.deployment-images"
@@ -111,16 +116,19 @@ printf 'BACKEND_IMAGE=%q\nFRONTEND_IMAGE=%q\n' "$backend_image" "$frontend_image
 compose_for() {
   local directory=$1
   shift
-  local -a storage_overlay=()
+  local -a overlays=()
   if [[ ${STORAGE_ENABLED:-false} == true && -f $directory/compose.storage.yml ]]; then
-    storage_overlay=(--file "$directory/compose.storage.yml")
+    overlays+=(--file "$directory/compose.storage.yml")
+  fi
+  if [[ ${WEBHOOKS_ENABLED:-false} == true && -f $directory/compose.webhooks.yml ]]; then
+    overlays+=(--file "$directory/compose.webhooks.yml")
   fi
   docker compose \
     --project-name wasm-pdf-editor \
     --project-directory "$directory" \
     --file "$directory/docker-compose.yml" \
     --file "$directory/compose.production.yml" \
-    "${storage_overlay[@]}" \
+    "${overlays[@]}" \
     "$@"
 }
 

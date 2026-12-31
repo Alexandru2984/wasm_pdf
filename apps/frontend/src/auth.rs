@@ -1176,7 +1176,10 @@ fn action_without_body(
     })
 }
 
-async fn authorized_get<T: DeserializeOwned>(path: &str, token: &str) -> Result<T, String> {
+pub(crate) async fn authorized_get<T: DeserializeOwned>(
+    path: &str,
+    token: &str,
+) -> Result<T, String> {
     let response = Request::get(path)
         .credentials(RequestCredentials::SameOrigin)
         .header("authorization", &format!("Bearer {token}"))
@@ -1206,7 +1209,7 @@ async fn authorized_json<T: DeserializeOwned>(
     parse_success(response).await
 }
 
-async fn authorized_empty(method: &str, path: &str, token: &str) -> Result<(), String> {
+pub(crate) async fn authorized_empty(method: &str, path: &str, token: &str) -> Result<(), String> {
     let builder = match method {
         "DELETE" => Request::delete(path),
         _ => Request::post(path),
@@ -1240,7 +1243,7 @@ async fn authorized_json_empty(
     parse_empty(response).await
 }
 
-async fn parse_success<T: DeserializeOwned>(response: Response) -> Result<T, String> {
+pub(crate) async fn parse_success<T: DeserializeOwned>(response: Response) -> Result<T, String> {
     if response.ok() {
         return response.json().await.map_err(|error| error.to_string());
     }

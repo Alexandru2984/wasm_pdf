@@ -1,7 +1,8 @@
 use anyhow::Context;
 use backend::{
     AppState, AuthService, Config, Database, DatabaseConfig, EmailService, MaintenanceConfig,
-    MaintenanceService, Metrics, RuntimeDatabaseRole, StorageService, build_router, init_tracing,
+    MaintenanceService, Metrics, RuntimeDatabaseRole, StorageService, WebhookService, build_router,
+    init_tracing,
 };
 use std::{
     io::{Read, Write},
@@ -79,8 +80,14 @@ async fn main() -> anyhow::Result<()> {
     state.auth = Some(auth);
     let maintenance_worker = maintenance.spawn();
     state.storage =
-        StorageService::from_env(database, config.environment, state.metrics.clone()).await?;
+        StorageService::from_env(database.clone(), config.environment, state.metrics.clone())
+            .await?;
     let storage_worker = state.storage.as_ref().map(StorageService::spawn_cleanup);
+    state.webhooks = WebhookService::from_env(database, &config, state.metrics.clone()).await?;
+    let webhook_worker = state
+        .webhooks
+        .as_ref()
+        .map(WebhookService::spawn_dispatcher);
 
     let address = config.socket_address();
     let listener = tokio::net::TcpListener::bind(address)
@@ -98,6 +105,9 @@ async fn main() -> anyhow::Result<()> {
         dispatcher.abort();
     }
     maintenance_worker.abort();
+    if let Some(worker) = webhook_worker {
+        worker.abort();
+    }
     if let Some(worker) = storage_worker {
         worker.abort();
     }

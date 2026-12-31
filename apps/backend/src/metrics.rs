@@ -57,6 +57,7 @@ pub struct Metrics {
     maintenance_deletions: Family<MaintenanceLabels, Counter>,
     maintenance_runs: Family<MaintenanceRunLabels, Counter>,
     storage_deletions: Family<MaintenanceRunLabels, Counter>,
+    webhook_deliveries: Family<MaintenanceRunLabels, Counter>,
 }
 
 impl Metrics {
@@ -73,6 +74,7 @@ impl Metrics {
         let maintenance_deletions = Family::<MaintenanceLabels, Counter>::default();
         let maintenance_runs = Family::<MaintenanceRunLabels, Counter>::default();
         let storage_deletions = Family::<MaintenanceRunLabels, Counter>::default();
+        let webhook_deliveries = Family::<MaintenanceRunLabels, Counter>::default();
 
         let mut registry = Registry::default();
         registry.register(
@@ -117,6 +119,12 @@ impl Metrics {
             storage_deletions.clone(),
         );
 
+        registry.register(
+            "pdf_editor_webhook_deliveries",
+            "Webhook delivery outcomes by bounded status",
+            webhook_deliveries.clone(),
+        );
+
         Self {
             registry: Arc::new(registry),
             http_requests,
@@ -127,6 +135,7 @@ impl Metrics {
             maintenance_deletions,
             maintenance_runs,
             storage_deletions,
+            webhook_deliveries,
         }
     }
 
@@ -177,12 +186,24 @@ impl Metrics {
                 | "rate_limit_buckets"
                 | "account_tokens"
                 | "audit_events"
+                | "webhook_deliveries"
         ));
         self.maintenance_deletions
             .get_or_create(&MaintenanceLabels {
                 category: category.to_owned(),
             })
             .inc_by(rows);
+    }
+
+    pub(crate) fn observe_webhook_delivery(&self, status: &str, count: u64) {
+        debug_assert!(matches!(status, "sent" | "retry" | "dead"));
+        if count > 0 {
+            self.webhook_deliveries
+                .get_or_create(&MaintenanceRunLabels {
+                    status: status.to_owned(),
+                })
+                .inc_by(count);
+        }
     }
 
     pub(crate) fn observe_storage_deletion(&self, success: bool) {
