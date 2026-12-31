@@ -235,6 +235,7 @@ enum PdfOperation {
     Compare,
     Nup,
     SetBookmarks,
+    Ocr,
     Reorder,
     Redact,
     Sign,
@@ -268,6 +269,7 @@ impl PdfOperation {
             Self::Compare => "compare",
             Self::Nup => "nup",
             Self::SetBookmarks => "set_bookmarks",
+            Self::Ocr => "ocr",
             Self::Reorder => "reorder",
             Self::Redact => "redact",
             Self::Sign => "sign",
@@ -362,6 +364,7 @@ mod tests {
             "compare",
             "nup",
             "set_bookmarks",
+            "ocr",
         ] {
             let valid = Request::post("/api/v1/telemetry/pdf-operations")
                 .header(header::CONTENT_TYPE, "application/json")

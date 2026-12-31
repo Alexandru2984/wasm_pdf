@@ -5,9 +5,9 @@ mod protocol;
 use pdf_engine::{
     Error as EngineError, ZipFileEntry, annotate, compare_pdfs, compress, convert_to_pdfa2b,
     create_zip, crop, decrypt_pdf, delete_pages, encrypt_pdf, extract_images, extract_text,
-    fill_form, flatten, images_to_pdf, inspect, inspect_form_fields, merge, nup, page_numbers,
-    redact, render_pages, reorder, rotate, set_bookmarks, sign_pdf, split, update_metadata,
-    validate_pdfa2b, verify_signatures, watermark,
+    fill_form, finish_ocr, flatten, images_to_pdf, inspect, inspect_form_fields, merge, nup,
+    page_numbers, prepare_ocr_pages, redact, render_pages, reorder, rotate, set_bookmarks,
+    sign_pdf, split, update_metadata, validate_pdfa2b, verify_signatures, watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -69,6 +69,7 @@ fn process_request(request: WorkerRequest, elapsed: impl Fn() -> u64) -> WorkerR
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn try_process_specialized(
     request: &WorkerRequest,
     request_id: &str,
@@ -99,6 +100,31 @@ fn try_process_specialized(
                 elapsed(),
             ),
         }),
+        WorkerRequest::Ocr {
+            document,
+            ranges,
+            options,
+            recognized,
+            ..
+        } => Some(
+            match finish_ocr(document, ranges, options, recognized.clone()) {
+                Ok(result) => {
+                    let mut files = vec![WorkerFile::text_file("ocr-text.txt", result.text)];
+                    if let Some(pdf) = result.pdf {
+                        files.extend(WorkerFile::pdf_files(operation, vec![pdf]));
+                    }
+                    WorkerResponse::ocr_completed(
+                        request_id.to_owned(),
+                        files,
+                        result.report,
+                        elapsed(),
+                    )
+                }
+                Err(error) => {
+                    engine_error_response(request_id.to_owned(), operation, &error, elapsed())
+                }
+            },
+        ),
         WorkerRequest::Inspect { document, .. } => Some(match inspect(document) {
             Ok(info) => WorkerResponse::inspected(request_id.to_owned(), info, elapsed()),
             Err(error) => {
@@ -156,6 +182,7 @@ fn try_process_specialized(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn execute_transform(
     request: WorkerRequest,
     operation: Operation,
@@ -248,7 +275,14 @@ fn execute_transform(
         WorkerRequest::SetBookmarks {
             document, entries, ..
         } => single_pdf(operation, set_bookmarks(&document, &entries)),
+        WorkerRequest::OcrRender {
+            document,
+            ranges,
+            options,
+            ..
+        } => prepare_ocr_pages(&document, &ranges, &options).map(WorkerFile::rendered_pages),
         WorkerRequest::Inspect { .. }
+        | WorkerRequest::Ocr { .. }
         | WorkerRequest::Compare { .. }
         | WorkerRequest::InspectForms { .. }
         | WorkerRequest::VerifySignatures { .. }
