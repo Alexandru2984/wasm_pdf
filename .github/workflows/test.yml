@@ -118,6 +118,7 @@ jobs:
           /repo/scripts/test-database-security.sh
           /repo/scripts/test-frontend-smoke.sh
           /repo/scripts/test-browser-e2e.sh
+          /repo/scripts/fetch-ocr-assets.sh
           /repo/scripts/verify-postgres-backup.sh
           /repo/scripts/restore-postgres.sh
 
@@ -198,7 +199,7 @@ jobs:
         if: matrix.image == 'frontend'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qpdf poppler-utils
+          sudo apt-get install -y --no-install-recommends qpdf poppler-utils fonts-dejavu-core
           scripts/test-browser-e2e.sh wasm-pdf-frontend:ci wasm-pdf-backend:ci
 
       - name: Scan image for high and critical vulnerabilities

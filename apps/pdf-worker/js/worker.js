@@ -1,11 +1,14 @@
 import init, { handle_request } from "/assets/pdf-worker/pdf_worker.js";
+import { processOcr } from "./ocr.js";
 
 const ready = init({ module_or_path: "/assets/pdf-worker/pdf_worker_bg.wasm" });
 
 self.onmessage = async ({ data }) => {
   try {
     await ready;
-    const response = handle_request(data);
+    const response = data?.operation === "ocr" && data.protocol_version === 1
+      ? await processOcr(data, handle_request)
+      : handle_request(data);
     const transfer = Array.isArray(response?.files)
       ? response.files
           .map(({ bytes }) => bytes?.buffer)
