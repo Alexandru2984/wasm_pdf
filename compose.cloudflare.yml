@@ -1,0 +1,57 @@
+# Layer after compose.production.yml for a host-local Cloudflare Tunnel origin.
+services:
+  caddy: !reset null
+  frontend:
+    ports: !override
+      - "127.0.0.1:${ORIGIN_PORT:-18910}:8080"
+    networks:
+      app: {}
+      edge:
+        gw_priority: 1
+    environment:
+      EDGE_GATEWAY: ${EDGE_GATEWAY:?Set the dedicated edge bridge gateway}
+    # Preserve the image-generated CSP hashes. Trust Cloudflare client IPs
+    # only from the host gateway of the dedicated, loopback-published bridge.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        sed -e "/^http {/a\    set_real_ip_from $${EDGE_GATEWAY};\n    real_ip_header CF-Connecting-IP;" \
+          -e '/listen 8080;/a\        add_header Strict-Transport-Security "max-age=31536000" always;' \
+          -e 's/proxy_set_header X-Forwarded-Proto \$$scheme;/proxy_set_header X-Forwarded-Proto https;/' \
+          /etc/nginx/nginx.conf > /tmp/cloudflare-nginx.conf
+        exec nginx -c /tmp/cloudflare-nginx.conf -g 'daemon off;'
+    mem_limit: 192m
+    cpus: 1.0
+  backend:
+    environment:
+      STORAGE_ENABLED: "false"
+      AI_ENABLED: "false"
+      WEBHOOKS_ENABLED: "false"
+      RAG_ENABLED: "false"
+    mem_limit: 768m
+    cpus: 2.0
+  postgres:
+    mem_limit: 768m
+    cpus: 1.0
+  migrate:
+    mem_limit: 512m
+    cpus: 1.0
+  database-role:
+    mem_limit: 256m
+    cpus: 1.0
+  prometheus:
+    profiles: [monitoring]
+  loki:
+    profiles: [monitoring]
+  grafana:
+    profiles: [monitoring]
+  # A shared Docker socket exposes metadata from unrelated projects.
+  docker-proxy: !reset null
+  alloy: !reset null
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:?Set an unused dedicated edge subnet}
+          gateway: ${EDGE_GATEWAY:?Set the dedicated edge bridge gateway}

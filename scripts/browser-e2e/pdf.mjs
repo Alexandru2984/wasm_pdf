@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // Small deterministic fixture with a font and text stream on each page.
-function makePdf(labels) {
+export function makePdf(labels) {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "",

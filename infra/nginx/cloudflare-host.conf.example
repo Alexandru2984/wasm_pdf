@@ -1,0 +1,45 @@
+# Host NGINX vhost behind the existing Cloudflare Tunnel catch-all.
+# Replace pdf.example.com and the loopback origin port before installation.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name pdf.example.com;
+    ssl_certificate /etc/letsencrypt/live/pdf.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/pdf.example.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+
+    # The host's global real-IP configuration must authenticate Cloudflare peers.
+    if ($from_cloudflare_origin = 0) {
+        return 403;
+    }
+
+    # Preserve the hash-protected bootstrap HTML from edge script injection.
+    add_header Cache-Control "no-transform" always;
+    client_max_body_size 1m;
+    location / {
+        proxy_pass http://127.0.0.1:18910;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header CF-Connecting-IP $remote_addr;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 65s;
+    }
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name pdf.example.com;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / {
+        return 301 https://pdf.example.com$request_uri;
+    }
+}
