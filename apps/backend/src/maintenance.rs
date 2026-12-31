@@ -10,7 +10,7 @@ const ADVISORY_LOCK_ID: i64 = 8_675_309_742_221_014;
 const BATCH_SIZE: i64 = 1_000;
 const MAX_BATCHES_PER_CATEGORY: usize = 10;
 
-const CLEANUP_QUERIES: [CleanupQuery; 8] = [
+const CLEANUP_QUERIES: [CleanupQuery; 9] = [
     CleanupQuery {
         category: "sessions",
         sql: r"WITH doomed AS (
@@ -80,6 +80,17 @@ const CLEANUP_QUERIES: [CleanupQuery; 8] = [
                )
                DELETE FROM webhook_deliveries AS target USING doomed WHERE target.id = doomed.id",
         retention: Retention::Fixed(7),
+    },
+    CleanupQuery {
+        category: "rag_documents",
+        sql: r"WITH doomed AS (
+                   SELECT d.object_id FROM rag_documents d JOIN storage_objects o ON o.id = d.object_id
+                   WHERE o.expires_at < now() - make_interval(days => $1::int)
+                      OR o.state <> 'ready' OR o.owner_id IS DISTINCT FROM d.owner_id
+                   ORDER BY o.expires_at LIMIT $2 FOR UPDATE OF d SKIP LOCKED
+               )
+               DELETE FROM rag_documents AS target USING doomed WHERE target.object_id = doomed.object_id",
+        retention: Retention::Fixed(0),
     },
     CleanupQuery {
         category: "ai_requests",

@@ -217,6 +217,51 @@ impl StorageService {
         Ok(())
     }
 
+    /// Return bytes only for a currently available, owned history object.
+    /// Parsing remains in the browser worker. Verify the stored size and hash
+    /// before making the document available for local indexing.
+    pub(crate) async fn read_for_index(
+        &self,
+        user: Uuid,
+        id: Uuid,
+    ) -> anyhow::Result<Option<(Bytes, String)>> {
+        let source: Option<(i64, String)> = query_as("SELECT o.size_bytes, o.sha256 FROM storage_objects o JOIN storage_preferences p ON p.user_id = o.owner_id WHERE o.id = $1 AND o.owner_id = $2 AND p.enabled AND o.state = 'ready' AND o.expires_at > now()")
+            .bind(id).bind(user).fetch_optional(self.database.pool()).await?;
+        let Some((size, checksum)) = source else {
+            return Ok(None);
+        };
+        let expected = usize::try_from(size)?;
+        anyhow::ensure!(
+            expected <= super::MAX_FILE_BYTES,
+            "invalid stored object size"
+        );
+        let mut response = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(key(id))
+            .send()
+            .await?;
+        anyhow::ensure!(
+            response.content_length() == Some(size),
+            "stored object size differs"
+        );
+        let mut bytes = Vec::with_capacity(expected);
+        while let Some(chunk) = response.body.next().await {
+            let chunk = chunk?;
+            anyhow::ensure!(
+                chunk.len() <= expected - bytes.len(),
+                "stored object exceeds expected size"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        anyhow::ensure!(
+            bytes.len() == expected && sha256(&bytes) == checksum,
+            "stored object checksum differs"
+        );
+        Ok(Some((Bytes::from(bytes), checksum)))
+    }
+
     pub(super) async fn download_url(
         &self,
         user: Uuid,

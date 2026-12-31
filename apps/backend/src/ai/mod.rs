@@ -3,7 +3,8 @@ mod circuit;
 mod http;
 mod provider;
 
-pub(crate) use http::router;
+pub(crate) use http::{idempotency_key, router};
+pub(crate) use provider::{OutputStatus, ProviderOutput, Usage};
 
 use std::{sync::Arc, time::Instant};
 
@@ -20,7 +21,7 @@ use crate::{
 };
 use budget::{Budget, Reservation};
 use circuit::CircuitBreaker;
-use provider::{OpenAiProvider, OutputStatus, Provider, ProviderError, ProviderOutput};
+use provider::{OpenAiProvider, Provider, ProviderError};
 
 const MAX_CONTEXT_BYTES: usize = 24 * 1024;
 const MAX_PROMPT_BYTES: usize = 4 * 1024;
@@ -100,7 +101,37 @@ impl GenerateRequest {
 }
 
 #[derive(Serialize)]
-struct Settings {
+pub(crate) struct RagInputSource {
+    pub label: String,
+    pub page_number: i32,
+    pub excerpt: String,
+}
+
+pub(crate) struct RagGeneration<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub consent: bool,
+    pub question: &'a str,
+    pub sources: &'a [RagInputSource],
+}
+
+#[derive(Clone, Copy)]
+enum ProviderInput<'a> {
+    Text(&'a GenerateRequest),
+    Rag(&'a RagGeneration<'a>),
+}
+
+impl ProviderInput<'_> {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Text(request) => request.operation.name(),
+            Self::Rag(_) => "rag",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct Settings {
     provider: &'static str,
     provider_name: &'static str,
     model: String,
@@ -114,7 +145,7 @@ struct Settings {
 }
 
 #[derive(Debug)]
-enum AiError {
+pub(crate) enum AiError {
     Invalid,
     Busy,
     CircuitOpen,
@@ -203,7 +234,7 @@ impl AiService {
         }))
     }
 
-    async fn settings(&self, user: Uuid) -> Result<Settings, AiError> {
+    pub(crate) async fn settings(&self, user: Uuid) -> Result<Settings, AiError> {
         Ok(Settings {
             provider: self.provider.id(),
             provider_name: self.provider.display_name(),
@@ -231,6 +262,47 @@ impl AiService {
         if !request.valid(self.provider.as_ref()) {
             return Err(AiError::Invalid);
         }
+        self.call_provider(user, request_id, ProviderInput::Text(request))
+            .await
+    }
+
+    pub(crate) async fn generate_rag(
+        &self,
+        user: Uuid,
+        request_id: Uuid,
+        request: &RagGeneration<'_>,
+    ) -> Result<ProviderOutput, AiError> {
+        if !request.consent
+            || request.provider != self.provider.id()
+            || request.model != self.provider.model()
+            || request.question.trim().is_empty()
+            || request.question.len() > MAX_PROMPT_BYTES
+            || request.sources.is_empty()
+            || request.sources.len() > 6
+            || request
+                .sources
+                .iter()
+                .map(|source| source.excerpt.len())
+                .sum::<usize>()
+                > MAX_CONTEXT_BYTES
+            || request
+                .sources
+                .iter()
+                .enumerate()
+                .any(|(index, source)| source.label != format!("S{}", index + 1))
+        {
+            return Err(AiError::Invalid);
+        }
+        self.call_provider(user, request_id, ProviderInput::Rag(request))
+            .await
+    }
+
+    async fn call_provider(
+        &self,
+        user: Uuid,
+        request_id: Uuid,
+        request: ProviderInput<'_>,
+    ) -> Result<ProviderOutput, AiError> {
         let _permit = self.in_flight.try_acquire().map_err(|_| AiError::Busy)?;
         let admission = self.circuit.admit().ok_or(AiError::CircuitOpen)?;
         match self
@@ -257,7 +329,7 @@ impl AiService {
                     OutputStatus::Refused => "refused",
                 };
                 self.metrics.observe_ai_request(
-                    request.operation.name(),
+                    request.name(),
                     status,
                     started.elapsed().as_secs_f64(),
                 );
@@ -274,12 +346,12 @@ impl AiService {
                     ProviderError::InvalidResponse => "invalid_response",
                 };
                 self.metrics.observe_ai_request(
-                    request.operation.name(),
+                    request.name(),
                     status,
                     started.elapsed().as_secs_f64(),
                 );
                 tracing::warn!(
-                    operation = request.operation.name(),
+                    operation = request.name(),
                     status,
                     "ai_provider_request_failed"
                 );

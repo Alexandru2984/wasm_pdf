@@ -64,6 +64,11 @@ set +a
 [[ ${STORAGE_ENABLED:-false} == true || ${STORAGE_ENABLED:-false} == false ]] || fail "STORAGE_ENABLED must be true or false"
 [[ ${WEBHOOKS_ENABLED:-false} == true || ${WEBHOOKS_ENABLED:-false} == false ]] || fail "WEBHOOKS_ENABLED must be true or false"
 [[ ${AI_ENABLED:-false} == true || ${AI_ENABLED:-false} == false ]] || fail "AI_ENABLED must be true or false"
+[[ ${RAG_ENABLED:-false} == true || ${RAG_ENABLED:-false} == false ]] || fail "RAG_ENABLED must be true or false"
+if [[ ${RAG_ENABLED:-false} == true ]]; then
+  [[ ${STORAGE_ENABLED:-false} == true && ${AI_ENABLED:-false} == true ]] || fail "RAG_ENABLED requires STORAGE_ENABLED and AI_ENABLED"
+fi
+
 
 BACKEND_IMAGE=$backend_image
 FRONTEND_IMAGE=$frontend_image
@@ -114,6 +119,10 @@ if [[ ${AI_ENABLED:-false} == true && ! -f $staging_dir/compose.ai.yml ]]; then
   fail "release is missing the AI overlay"
 fi
 
+if [[ ${RAG_ENABLED:-false} == true && ! -f $staging_dir/compose.rag.yml ]]; then
+  fail "release is missing the RAG overlay"
+fi
+
 printf '%s\n' "$archive_checksum" >"$staging_dir/.release-archive.sha256"
 printf 'BACKEND_IMAGE=%q\nFRONTEND_IMAGE=%q\n' "$backend_image" "$frontend_image" \
   >"$staging_dir/.deployment-images"
@@ -130,6 +139,9 @@ compose_for() {
   fi
   if [[ ${AI_ENABLED:-false} == true && -f $directory/compose.ai.yml ]]; then
     overlays+=(--file "$directory/compose.ai.yml")
+  fi
+  if [[ ${RAG_ENABLED:-false} == true && -f $directory/compose.rag.yml ]]; then
+    overlays+=(--file "$directory/compose.rag.yml")
   fi
   docker compose \
     --project-name wasm-pdf-editor \

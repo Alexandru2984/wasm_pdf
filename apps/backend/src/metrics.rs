@@ -221,6 +221,7 @@ impl Metrics {
                 | "webhook_deliveries"
                 | "ai_requests"
                 | "ai_daily_budget"
+                | "rag_documents"
         ));
         self.maintenance_deletions
             .get_or_create(&MaintenanceLabels {
@@ -230,7 +231,10 @@ impl Metrics {
     }
 
     pub(crate) fn observe_ai_request(&self, operation: &str, status: &str, duration: f64) {
-        debug_assert!(matches!(operation, "chat" | "summarize" | "rephrase"));
+        debug_assert!(matches!(
+            operation,
+            "chat" | "summarize" | "rephrase" | "rag"
+        ));
         debug_assert!(matches!(
             status,
             "complete"

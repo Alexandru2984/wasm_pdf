@@ -103,7 +103,7 @@ jobs:
           AI_MODEL: fixture-model
         run: |
           docker compose -f docker-compose.yml -f compose.production.yml config --quiet
-          docker compose -f docker-compose.yml -f compose.production.yml -f compose.storage.yml -f compose.webhooks.yml -f compose.ai.yml config --quiet
+          docker compose -f docker-compose.yml -f compose.production.yml -f compose.storage.yml -f compose.webhooks.yml -f compose.ai.yml -f compose.rag.yml config --quiet
 
       - name: Validate Caddy configuration
         run: >-
@@ -147,7 +147,7 @@ jobs:
           cp infra/examples/deployment.env.example "$environment_file"
           chmod 0600 "$environment_file"
           tar --create --gzip --file "$archive" \
-            docker-compose.yml compose.production.yml compose.storage.yml compose.webhooks.yml compose.ai.yml infra scripts
+            docker-compose.yml compose.production.yml compose.storage.yml compose.webhooks.yml compose.ai.yml compose.rag.yml infra scripts
           checksum=$(sha256sum "$archive" | awk '{print $1}')
           DEPLOY_ROOT="$RUNNER_TEMP/deployment-root" \
           DEPLOY_ENV_FILE="$environment_file" \

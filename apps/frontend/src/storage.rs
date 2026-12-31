@@ -38,6 +38,8 @@ struct SignedDownload {
 pub struct HistoryProps {
     pub session: AuthSession,
     pub results: Vec<File>,
+    #[prop_or_default]
+    pub on_changed: Callback<()>,
 }
 
 enum Action {
@@ -156,6 +158,7 @@ pub fn private_history(props: &HistoryProps) -> Html {
         let notice = notice.clone();
         let signed = signed.clone();
         let token = props.session.access_token.clone();
+        let on_changed = props.on_changed.clone();
         Callback::from(move |action: Action| {
             let settings = settings.clone();
             let objects = objects.clone();
@@ -164,6 +167,7 @@ pub fn private_history(props: &HistoryProps) -> Html {
             let notice = notice.clone();
             let signed = signed.clone();
             let token = token.clone();
+            let on_changed = on_changed.clone();
             busy.set(true);
             error.set(None);
             notice.set(None);
@@ -174,6 +178,9 @@ pub fn private_history(props: &HistoryProps) -> Html {
                     if let Some(link) = link {
                         signed.set(Some(link));
                         return Ok(());
+                    }
+                    if message.is_some() {
+                        on_changed.emit(());
                     }
                     notice.set(message);
                     let authorization = format!("Bearer {token}");
