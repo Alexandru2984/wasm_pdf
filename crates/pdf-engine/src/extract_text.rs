@@ -9,7 +9,7 @@ const MAX_EXTRACTED_TEXT_BYTES: usize = 64 * 1024 * 1024;
 /// Extract text from selected pages in document order.
 ///
 /// An empty range list selects all pages. Text extraction reads existing PDF
-/// text operators; scanned image-only documents require a separate OCR feature.
+/// text operators; scanned image-only documents require the separate OCR operation.
 ///
 /// # Errors
 ///
