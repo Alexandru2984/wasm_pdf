@@ -1,0 +1,31 @@
+name: wasm-pdf-editor
+
+# Temporary public browser-only release. No connection to the private backend
+# or database. The production Compose model remains available for full rollout.
+services:
+  frontend:
+    image: ${FRONTEND_IMAGE:?Set the immutable frontend image}
+    entrypoint: ["/bin/sh", "/etc/nginx/browser-only.sh"]
+    volumes:
+      - ./infra/nginx/browser-only.sh:/etc/nginx/browser-only.sh:ro
+      - ./infra/nginx/browser-only.css:/etc/nginx/browser-only.css:ro
+    ports:
+      - "127.0.0.1:${ORIGIN_PORT:-18910}:8080"
+    networks:
+      - edge
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 192m
+    cpus: 1.0
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:?Set an unused dedicated edge subnet}
+          gateway: ${EDGE_GATEWAY:?Set the dedicated edge bridge gateway}

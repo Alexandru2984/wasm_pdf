@@ -1,0 +1,12 @@
+/* The account UI is unavailable until the private backend is ready. */
+.account-panel {
+    display: none !important;
+}
+
+.workspace::before {
+    content: "Mod local: toate documentele sunt procesate în browser. Conturile sunt momentan indisponibile.";
+    display: block;
+    margin-bottom: 1rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+}

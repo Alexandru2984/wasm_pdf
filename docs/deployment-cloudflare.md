@@ -91,3 +91,35 @@ Database rollback must follow the disaster recovery runbook when required.
 The existing automated VPS rollout script targets the Caddy topology. It must
 be adapted and tested separately before enabling automatic deployment for this
 Cloudflare configuration.
+
+## Temporary browser-only release
+
+When account services are intentionally deferred, `compose.browser.yml` runs
+only the immutable frontend image on the isolated edge network. The browser
+mode returns HTTP 503 for API and backend health routes, hides the account
+panel, and displays a local-mode notice. The image-generated CSP and worker
+assets are retained. The private database and production configuration remain
+available for the later full rollout.
+
+```bash
+browser=(sudo docker compose --env-file /etc/wasm-pdf-editor/deployment.env \
+  -p wasm-pdf-editor -f compose.browser.yml)
+"${browser[@]}" config --quiet
+"${browser[@]}" pull frontend
+"${browser[@]}" up -d --wait frontend
+curl --fail http://127.0.0.1:18910/healthz
+```
+
+Do not use `--remove-orphans` in browser mode: it would remove the private
+production services. The browser-only API and backend readiness are expected
+to remain unavailable. For a host with a Cloudflare Tunnel pointing to shared
+NGINX HTTPS ingress, adapt `infra/nginx/cloudflare-host.conf.example` using an
+application-specific certificate and the existing trusted Cloudflare real-IP
+and origin guard configuration. Validate NGINX and reload it gracefully after
+the private frontend passes verification. This approach uses the existing
+catch-all tunnel rule without restarting the tunnel.
+
+For the later account-enabled release, complete SMTP and backup gates, then
+apply the full production Compose model with `compose.cloudflare.yml`. The
+frontend will be recreated using the production routing and connect to the
+private backend network. Keep the public hostname and loopback port identical.
