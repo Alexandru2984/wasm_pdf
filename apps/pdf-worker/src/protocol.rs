@@ -1,9 +1,9 @@
 use pdf_engine::{
     AnnotationItem, BookmarkEntry, CompareOptions, CompareReport, CompressOptions, DocumentInfo,
     EncryptOptions, ExtractedImage, FormFieldInfo, FormFillOptions, ImagesToPdfOptions,
-    MetadataUpdate, NupOptions, PageNumberOptions, PageRange, PdfAConvertOptions,
-    PdfAValidationReport, PdfRect, RedactionRegion, RenderOptions, RenderedPage, SignOptions,
-    SignatureVerificationReport, WatermarkOptions,
+    MetadataUpdate, NupOptions, OcrOptions, OcrPage, OcrReport, PageNumberOptions, PageRange,
+    PdfAConvertOptions, PdfAValidationReport, PdfRect, RedactionRegion, RenderOptions,
+    RenderedPage, SignOptions, SignatureVerificationReport, WatermarkOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -204,6 +204,21 @@ pub enum WorkerRequest {
         document: serde_bytes::ByteBuf,
         entries: Vec<BookmarkEntry>,
     },
+    OcrRender {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        ranges: Vec<PageRange>,
+        options: OcrOptions,
+    },
+    Ocr {
+        protocol_version: u16,
+        request_id: String,
+        document: serde_bytes::ByteBuf,
+        ranges: Vec<PageRange>,
+        options: OcrOptions,
+        recognized: Vec<OcrPage>,
+    },
     Inspect {
         protocol_version: u16,
         request_id: String,
@@ -301,6 +316,12 @@ impl WorkerRequest {
             | Self::SetBookmarks {
                 protocol_version, ..
             }
+            | Self::OcrRender {
+                protocol_version, ..
+            }
+            | Self::Ocr {
+                protocol_version, ..
+            }
             | Self::Inspect {
                 protocol_version, ..
             } => *protocol_version,
@@ -338,6 +359,8 @@ impl WorkerRequest {
             | Self::Compare { request_id, .. }
             | Self::Nup { request_id, .. }
             | Self::SetBookmarks { request_id, .. }
+            | Self::OcrRender { request_id, .. }
+            | Self::Ocr { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -373,6 +396,7 @@ impl WorkerRequest {
             Self::Compare { .. } => Operation::Compare,
             Self::Nup { .. } => Operation::Nup,
             Self::SetBookmarks { .. } => Operation::SetBookmarks,
+            Self::OcrRender { .. } | Self::Ocr { .. } => Operation::Ocr,
             Self::Inspect { .. } => Operation::Inspect,
         }
     }
@@ -410,6 +434,7 @@ pub enum Operation {
     Compare,
     Nup,
     SetBookmarks,
+    Ocr,
     Inspect,
     Unknown,
 }
@@ -446,6 +471,7 @@ impl Operation {
             Self::Compare => "compare",
             Self::Nup => "nup",
             Self::SetBookmarks => "bookmarks",
+            Self::Ocr => "ocr",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -504,6 +530,14 @@ pub enum WorkerResponse {
         operation: Operation,
         files: Vec<WorkerFile>,
         report: CompareReport,
+        duration_ms: u64,
+    },
+    OcrCompleted {
+        protocol_version: u16,
+        request_id: String,
+        operation: Operation,
+        files: Vec<WorkerFile>,
+        report: OcrReport,
         duration_ms: u64,
     },
     Error {
@@ -616,6 +650,22 @@ impl WorkerResponse {
         }
     }
 
+    pub fn ocr_completed(
+        request_id: String,
+        files: Vec<WorkerFile>,
+        report: OcrReport,
+        duration_ms: u64,
+    ) -> Self {
+        Self::OcrCompleted {
+            protocol_version: PROTOCOL_VERSION,
+            request_id,
+            operation: Operation::Ocr,
+            files,
+            report,
+            duration_ms,
+        }
+    }
+
     pub fn error(
         request_id: String,
         operation: Operation,
@@ -666,8 +716,12 @@ impl WorkerFile {
     }
 
     pub fn extracted_text(text: String) -> Self {
+        Self::text_file("extract-text.txt", text)
+    }
+
+    pub fn text_file(name: &str, text: String) -> Self {
         Self {
-            name: "extract-text.txt".to_owned(),
+            name: name.to_owned(),
             mime_type: "text/plain;charset=utf-8".to_owned(),
             bytes: text.into_bytes(),
             page_number: None,
