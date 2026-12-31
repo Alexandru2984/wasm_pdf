@@ -3,8 +3,9 @@
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
 telemetrie operațională și cereri de cont. PDF-urile rezultate pot fi salvate
-explicit în istoricul privat opțional, configurabil cu R2/S3. Verticalele
-livrate implementează 27 de
+explicit în istoricul privat opțional, configurabil cu R2/S3. Asistentul AI
+opțional trimite fragmente de text numai după confirmarea fiecărei cereri.
+Verticalele livrate implementează 27 de
 instrumente PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, PDF →
 Imagini PNG, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode,
 Adnotează vectorial, Completează formulare AcroForm, Conversie/Validare
@@ -18,6 +19,10 @@ la interfață până la motorul PDF și observabilitate.
 > [roadmap](docs/roadmap.md).
 
 ## Ce este funcțional
+
+- asistent AI opțional pentru chat cu textul selectat, rezumare și reformulare,
+  cu adaptor OpenAI Responses, confirmare per cerere, cote, idempotency și
+  circuit breaker. Vezi [contractul AI](docs/ai-provider.md).
 
 - webhook-uri opționale semnate pentru evenimentele istoricului privat, cu
   HMAC-SHA256, outbox tranzacțional, retry și protecție SSRF. Configurarea și
@@ -445,7 +450,7 @@ imaginilor rămâne intenționat rezultatul final al pipeline-ului.
   nativ existent nu trebuie prezentat drept componentă server-WASM.
 
 Vezi [roadmap-ul](docs/roadmap.md) pentru integrările backend rămase,
-AI/RAG, observabilitate pentru integrări și criteriile de finalizare. Verdictul și precondițiile de
+RAG, observabilitate pentru integrări și criteriile de finalizare. Verdictul și precondițiile de
 go-live sunt în [auditul de securitate](docs/security-audit-2026-07-14.md).
 
 ## Licență

@@ -10,7 +10,7 @@ const ADVISORY_LOCK_ID: i64 = 8_675_309_742_221_014;
 const BATCH_SIZE: i64 = 1_000;
 const MAX_BATCHES_PER_CATEGORY: usize = 10;
 
-const CLEANUP_QUERIES: [CleanupQuery; 6] = [
+const CLEANUP_QUERIES: [CleanupQuery; 8] = [
     CleanupQuery {
         category: "sessions",
         sql: r"WITH doomed AS (
@@ -79,6 +79,27 @@ const CLEANUP_QUERIES: [CleanupQuery; 6] = [
                    ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED
                )
                DELETE FROM webhook_deliveries AS target USING doomed WHERE target.id = doomed.id",
+        retention: Retention::Fixed(7),
+    },
+    CleanupQuery {
+        category: "ai_requests",
+        sql: r"WITH doomed AS (
+                   SELECT user_id, request_id FROM ai_requests
+                   WHERE created_at < now() - make_interval(days => $1::int)
+                   ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED
+               )
+               DELETE FROM ai_requests AS target USING doomed
+               WHERE target.user_id = doomed.user_id AND target.request_id = doomed.request_id",
+        retention: Retention::Fixed(7),
+    },
+    CleanupQuery {
+        category: "ai_daily_budget",
+        sql: r"WITH doomed AS (
+                   SELECT day FROM ai_daily_budget
+                   WHERE day < (now() AT TIME ZONE 'UTC')::date - $1::int
+                   ORDER BY day LIMIT $2 FOR UPDATE SKIP LOCKED
+               )
+               DELETE FROM ai_daily_budget AS target USING doomed WHERE target.day = doomed.day",
         retention: Retention::Fixed(7),
     },
     CleanupQuery {

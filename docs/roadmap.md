@@ -83,7 +83,10 @@ motorul PDF client-side.
   destinații autorizate și protecție SSRF, outbox durabil, lease recuperabil,
   HMAC-SHA256, dead-letter și receptor de test cu deduplicare. Vezi
   [contractul webhook](signed-webhooks.md).
-- interfață de provider pentru chat, summarize și rephrase;
+- interfață de provider pentru chat, summarize și rephrase — livrată cu
+  adaptor OpenAI Responses, text ales local, consimțământ per cerere, bugete
+  tranzacționale, idempotency, timeout, circuit breaker și metrici. Teste E2E
+  cu provider izolat. Vezi [asistent AI](ai-provider.md).
 - pipeline RAG cu separarea tenant-urilor, filtrarea conținutului și citarea
   surselor;
 - timeouts, circuit breakers, bugete și metrici pentru toate apelurile externe.
