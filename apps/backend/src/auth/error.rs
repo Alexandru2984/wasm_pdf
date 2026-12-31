@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
+use backend_core::{ErrorEnvelope, INTERNAL_ERROR, RATE_LIMITED, UNAUTHORIZED};
 
 #[derive(Debug)]
 pub enum AuthError {
@@ -34,12 +34,7 @@ impl IntoResponse for AuthError {
         if let Self::RateLimited { retry_after } = self {
             let mut response = (
                 StatusCode::TOO_MANY_REQUESTS,
-                Json(ErrorEnvelope {
-                    error: ErrorBody {
-                        code: "rate_limited",
-                        message: "Too many requests. Try again later.",
-                    },
-                }),
+                Json(ErrorEnvelope::new(RATE_LIMITED.0, RATE_LIMITED.1)),
             )
                 .into_response();
             if let Ok(value) = HeaderValue::from_str(&retry_after.to_string()) {
@@ -54,11 +49,7 @@ impl IntoResponse for AuthError {
                 "invalid_credentials",
                 "Email or password is invalid.",
             ),
-            Self::Unauthorized => (
-                StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "Authentication is required.",
-            ),
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, UNAUTHORIZED.0, UNAUTHORIZED.1),
             Self::InvalidCsrf => (
                 StatusCode::FORBIDDEN,
                 "invalid_csrf",
@@ -92,32 +83,15 @@ impl IntoResponse for AuthError {
             ),
             Self::Internal(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                "The request could not be completed.",
+                INTERNAL_ERROR.0,
+                INTERNAL_ERROR.1,
             ),
         };
         if let Self::Internal(error) = &self {
             tracing::error!(%error, "auth_internal_error");
         }
-        (
-            status,
-            Json(ErrorEnvelope {
-                error: ErrorBody { code, message },
-            }),
-        )
-            .into_response()
+        (status, Json(ErrorEnvelope::new(code, message))).into_response()
     }
-}
-
-#[derive(Serialize)]
-struct ErrorEnvelope {
-    error: ErrorBody,
-}
-
-#[derive(Serialize)]
-struct ErrorBody {
-    code: &'static str,
-    message: &'static str,
 }
 
 #[cfg(test)]

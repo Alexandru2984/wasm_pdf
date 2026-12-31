@@ -95,43 +95,12 @@ pub struct UserRecord {
     pub locked_until: Option<OffsetDateTime>,
 }
 
-#[derive(Clone, Debug, FromRow)]
-pub struct SessionUserRecord {
-    pub session_id: Uuid,
-    pub user_id: Uuid,
-    pub email: String,
-    pub email_verified_at: Option<OffsetDateTime>,
-    pub display_name: String,
-    pub status: String,
-    pub mfa_required: bool,
-    pub token_version: i32,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PublicUser {
-    pub id: Uuid,
-    pub email: String,
-    pub email_verified: bool,
-    pub display_name: String,
-    pub mfa_required: bool,
-}
+pub use backend_core::identity::{AccessClaims, MeResponse, PublicUser};
 
 impl From<&UserRecord> for PublicUser {
     fn from(user: &UserRecord) -> Self {
         Self {
             id: user.id,
-            email: user.email.clone(),
-            email_verified: user.email_verified_at.is_some(),
-            display_name: user.display_name.clone(),
-            mfa_required: user.mfa_required,
-        }
-    }
-}
-
-impl From<&SessionUserRecord> for PublicUser {
-    fn from(user: &SessionUserRecord) -> Self {
-        Self {
-            id: user.user_id,
             email: user.email.clone(),
             email_verified: user.email_verified_at.is_some(),
             display_name: user.display_name.clone(),
@@ -214,23 +183,6 @@ pub struct SessionListResponse {
 #[derive(Debug, Serialize)]
 pub struct BackupCodesResponse {
     pub backup_codes: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct MeResponse {
-    pub user: PublicUser,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct AccessClaims {
-    pub sub: Uuid,
-    pub sid: Uuid,
-    pub ver: i32,
-    pub iss: String,
-    pub aud: String,
-    pub iat: i64,
-    pub exp: i64,
-    pub jti: Uuid,
 }
 
 pub struct SessionBundle {

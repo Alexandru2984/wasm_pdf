@@ -2,9 +2,11 @@
 resolver = "2"
 members = [
     "apps/backend",
+    "apps/backend-spin",
     "apps/frontend",
     "apps/pdf-worker",
     "crates/pdf-engine",
+    "crates/backend-core",
 ]
 
 [workspace.package]
