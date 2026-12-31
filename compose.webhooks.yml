@@ -1,0 +1,13 @@
+# Explicit opt-in overlay for signed outgoing webhook delivery.
+services:
+  backend:
+    environment:
+      WEBHOOKS_ENABLED: "true"
+      WEBHOOK_ALLOWED_ORIGINS: ${WEBHOOK_ALLOWED_ORIGINS:?Set the approved HTTPS webhook origins}
+      WEBHOOK_SIGNING_KEY_FILE: /run/secrets/webhook_signing_key
+    secrets:
+      - webhook_signing_key
+
+secrets:
+  webhook_signing_key:
+    file: ${SECRETS_DIR:-/etc/wasm-pdf-editor/secrets}/webhook_signing_key

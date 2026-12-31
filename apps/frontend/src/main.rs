@@ -3,6 +3,7 @@ mod panels;
 mod seo;
 mod storage;
 mod visual;
+mod webhooks;
 mod worker;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2871,7 +2872,8 @@ fn app() -> Html {
             </section>
 
             if let Some(session) = &*auth_session && session.user.email_verified {
-                <storage::PrivateHistory key={session.user.id.to_string()} session={session.clone()} results={downloads.iter().filter_map(|file| file.chain_pdf.clone()).collect::<Vec<_>>()} />
+                <storage::PrivateHistory key={format!("storage-{}", session.user.id)} session={session.clone()} results={downloads.iter().filter_map(|file| file.chain_pdf.clone()).collect::<Vec<_>>()} />
+                <webhooks::WebhookPanel key={format!("webhook-{}", session.user.id)} session={session.clone()} />
             }
 
             <section class="seo-section" aria-labelledby="about-heading">

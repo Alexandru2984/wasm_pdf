@@ -9,6 +9,7 @@ mod maintenance;
 mod metrics;
 mod observability;
 mod storage;
+mod webhooks;
 
 use std::time::Instant;
 
@@ -23,6 +24,7 @@ pub use maintenance::MaintenanceService;
 pub use metrics::Metrics;
 pub use observability::init_tracing;
 pub use storage::StorageService;
+pub use webhooks::WebhookService;
 
 /// Shared, cheap-to-clone HTTP application state.
 #[derive(Clone)]
@@ -32,6 +34,7 @@ pub struct AppState {
     pub database: Option<Database>,
     pub auth: Option<AuthService>,
     pub storage: Option<StorageService>,
+    pub webhooks: Option<WebhookService>,
 }
 
 impl AppState {
@@ -42,6 +45,7 @@ impl AppState {
             database: None,
             auth: None,
             storage: None,
+            webhooks: None,
         }
     }
 

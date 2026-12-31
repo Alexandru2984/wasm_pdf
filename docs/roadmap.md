@@ -78,7 +78,11 @@ motorul PDF client-side.
 - istoric opt-in și politici explicite de retenție — livrat pentru conturi cu
   email verificat, inclusiv UI, cote tranzacționale și ștergere la expirare,
   dezactivare sau ștergerea contului. Vezi [istoric privat](private-storage.md);
-- webhooks semnate, idempotency keys, retry cu backoff și protecție anti-replay;
+- webhooks semnate, idempotency keys, retry cu backoff și protecție anti-replay —
+  livrat pentru evenimentele istoricului privat și test. Abonament per cont,
+  destinații autorizate și protecție SSRF, outbox durabil, lease recuperabil,
+  HMAC-SHA256, dead-letter și receptor de test cu deduplicare. Vezi
+  [contractul webhook](signed-webhooks.md).
 - interfață de provider pentru chat, summarize și rephrase;
 - pipeline RAG cu separarea tenant-urilor, filtrarea conținutului și citarea
   surselor;

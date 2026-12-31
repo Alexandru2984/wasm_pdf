@@ -4,12 +4,12 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-function sql(statement) {
+export function sql(statement) {
   assert.match(process.env.E2E_POSTGRES, /^wasm-pdf-browser-e2e-\d+-postgres$/);
   return execFileSync("docker", ["exec", process.env.E2E_POSTGRES, "psql", "-U", "pdf_editor", "-d", "pdf_editor", "-v", "ON_ERROR_STOP=1", "-Atc", statement], { encoding: "utf8" }).trim();
 }
 
-function uuid(id) {
+export function uuid(id) {
   assert.match(id, /^[0-9a-f-]{36}$/);
   return id;
 }
@@ -133,7 +133,7 @@ export async function testStorageUi(browser) {
   console.log("Browser private history opt-in, result upload, signed download and deletion passed");
 }
 
-export async function stageStorageAccountDeletion(browser, session) {
+export async function saveStorageFixture(browser, session) {
   const client = api(browser.origin, session.access_token);
   await status(await client("/settings", preference(true)), 204);
   const bytes = await readFile(path.join(browser.workDir, "original.pdf"));

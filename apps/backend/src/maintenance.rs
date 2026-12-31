@@ -10,7 +10,7 @@ const ADVISORY_LOCK_ID: i64 = 8_675_309_742_221_014;
 const BATCH_SIZE: i64 = 1_000;
 const MAX_BATCHES_PER_CATEGORY: usize = 10;
 
-const CLEANUP_QUERIES: [CleanupQuery; 5] = [
+const CLEANUP_QUERIES: [CleanupQuery; 6] = [
     CleanupQuery {
         category: "sessions",
         sql: r"WITH doomed AS (
@@ -69,6 +69,16 @@ const CLEANUP_QUERIES: [CleanupQuery; 5] = [
                DELETE FROM account_tokens AS target
                USING doomed
                WHERE target.id = doomed.id",
+        retention: Retention::Fixed(7),
+    },
+    CleanupQuery {
+        category: "webhook_deliveries",
+        sql: r"WITH doomed AS (
+                   SELECT id FROM webhook_deliveries
+                   WHERE created_at < now() - make_interval(days => $1::int)
+                   ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED
+               )
+               DELETE FROM webhook_deliveries AS target USING doomed WHERE target.id = doomed.id",
         retention: Retention::Fixed(7),
     },
     CleanupQuery {
