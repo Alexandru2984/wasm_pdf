@@ -156,3 +156,22 @@ Bookmark replacement requests use `operation: "set_bookmarks"`, one `document`
 and `entries: [{ title, page, depth }]` (1-based page, depth defaults to 0).
 Entries are in preorder with nesting limited to depth 8. An empty list removes
 the outline. Both N-Up and bookmarks return normal `success` PDF files.
+
+
+OCR requests use `operation: "ocr"`, one `document`, page `ranges`
+(an empty list selects all pages), and
+`options: { language: "ron", dpi: 200, searchable_pdf: true }`.
+Languages are `ron`, `eng` or `ron_eng`. DPI is 144–240, with a 2400 pixel
+longest-edge cap, maximum 12 pages and 64 million total raster pixels.
+
+The persistent PDF worker renders pages in Rust WASM, transfers PNG buffers
+locally to a short-lived OCR worker using Tesseract.js WASM, then builds
+the UTF-8 text file and optionally an invisible text layer in Rust. Model
+files and the WASM core are vendored into the frontend image at build time
+using pinned checksums. No document or raster data is uploaded.
+The `ocr_completed` response includes `files` and a report of page confidence,
+recognized line count, layer status and any characters replaced in the
+embedded font. Romanian modes normalize the historical cedilla forms to modern comma-below
+characters. Existing extractable text is preserved, alongside the original
+page streams. `ocr_render` and the final Rust OCR request containing
+`recognized` pages are internal stages of this operation.

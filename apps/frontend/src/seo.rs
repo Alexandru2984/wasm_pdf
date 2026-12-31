@@ -13,7 +13,7 @@ pub struct ToolSeo {
     pub action_label: &'static str,
 }
 
-pub const TOOLS: [ToolSeo; 26] = [
+pub const TOOLS: [ToolSeo; 27] = [
     ToolSeo {
         operation: Operation::Merge,
         path: "/merge",
@@ -240,6 +240,15 @@ pub const TOOLS: [ToolSeo; 26] = [
         action_label: "Salvează semnele de carte",
     },
     ToolSeo {
+        operation: Operation::Ocr,
+        path: "/ocr",
+        nav_label: "OCR",
+        option_label: "OCR PDF — recunoaște text din scanări",
+        title: "OCR PDF în română și engleză local · PDF Editor WASM",
+        description: "Recunoaște textul din PDF-uri scanate în română și engleză, exportă TXT și creează PDF cu text selectabil. Procesare OCR WASM fără upload.",
+        action_label: "Recunoaște textul",
+    },
+    ToolSeo {
         operation: Operation::Flatten,
         path: "/flatten",
         nav_label: "Flatten",
@@ -252,7 +261,7 @@ pub const TOOLS: [ToolSeo; 26] = [
 
 pub const HOME_TITLE: &str =
     "PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser";
-pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 26 de instrumente locale — Merge, Split, Compress, Adnotări, Formulare, Imagini ↔ PDF, Watermark, Redact, AES-256, PKCS#7, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte și Flatten.";
+pub const HOME_DESCRIPTION: &str = "Editor PDF performant în Rust și WebAssembly: 27 de instrumente locale — Merge, Split, Compress, Adnotări, Formulare, Imagini ↔ PDF, Watermark, Redact, AES-256, PKCS#7, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză și Flatten.";
 
 pub fn seo_for(operation: Operation) -> ToolSeo {
     TOOLS
@@ -369,7 +378,7 @@ mod tests {
             assert!(tool.description.chars().count() >= 70);
             assert!(tool.description.chars().count() <= 170);
         }
-        assert_eq!(unique_paths.len(), 26);
+        assert_eq!(unique_paths.len(), 27);
         assert_eq!(operation_from_path("/"), Operation::Merge);
         assert_eq!(operation_from_path("/unknown-route"), Operation::Merge);
     }
