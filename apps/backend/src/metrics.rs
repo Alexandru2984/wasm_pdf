@@ -56,6 +56,7 @@ pub struct Metrics {
     email_deliveries: Family<EmailDeliveryLabels, Counter>,
     maintenance_deletions: Family<MaintenanceLabels, Counter>,
     maintenance_runs: Family<MaintenanceRunLabels, Counter>,
+    storage_deletions: Family<MaintenanceRunLabels, Counter>,
 }
 
 impl Metrics {
@@ -71,6 +72,7 @@ impl Metrics {
         let email_deliveries = Family::<EmailDeliveryLabels, Counter>::default();
         let maintenance_deletions = Family::<MaintenanceLabels, Counter>::default();
         let maintenance_runs = Family::<MaintenanceRunLabels, Counter>::default();
+        let storage_deletions = Family::<MaintenanceRunLabels, Counter>::default();
 
         let mut registry = Registry::default();
         registry.register(
@@ -109,6 +111,12 @@ impl Metrics {
             maintenance_runs.clone(),
         );
 
+        registry.register(
+            "pdf_editor_storage_deletions",
+            "Private storage deletion attempts by bounded outcome",
+            storage_deletions.clone(),
+        );
+
         Self {
             registry: Arc::new(registry),
             http_requests,
@@ -118,6 +126,7 @@ impl Metrics {
             email_deliveries,
             maintenance_deletions,
             maintenance_runs,
+            storage_deletions,
         }
     }
 
@@ -174,6 +183,14 @@ impl Metrics {
                 category: category.to_owned(),
             })
             .inc_by(rows);
+    }
+
+    pub(crate) fn observe_storage_deletion(&self, success: bool) {
+        self.storage_deletions
+            .get_or_create(&MaintenanceRunLabels {
+                status: if success { "verified" } else { "retry" }.to_owned(),
+            })
+            .inc();
     }
 
     pub fn observe_maintenance_run(&self, status: &str) {

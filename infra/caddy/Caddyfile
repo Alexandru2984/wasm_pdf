@@ -13,19 +13,31 @@
 		-Server
 	}
 
-	request_body {
-		max_size 1MB
+	handle /api/v1/storage/objects {
+		request_body {
+			max_size 33554432
+		}
+		reverse_proxy backend:8080
 	}
 
 	handle /api/* {
+		request_body {
+			max_size 1MB
+		}
 		reverse_proxy backend:8080
 	}
 
 	handle /health/* {
+		request_body {
+			max_size 1MB
+		}
 		reverse_proxy backend:8080
 	}
 
 	handle {
+		request_body {
+			max_size 1MB
+		}
 		reverse_proxy frontend:8080 {
 			health_uri /healthz
 			health_interval 15s
