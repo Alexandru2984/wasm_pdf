@@ -1279,3 +1279,126 @@ pub fn bookmarks_panel(props: &BookmarksPanelProps) -> Html {
         </div>
     }
 }
+
+#[derive(Properties, PartialEq)]
+pub struct OcrPanelProps {
+    pub options: crate::worker::OcrOptions,
+    pub disabled: bool,
+    pub on_change: Callback<crate::worker::OcrOptions>,
+}
+
+#[function_component(OcrPanel)]
+pub fn ocr_panel(props: &OcrPanelProps) -> Html {
+    use crate::worker::{OcrLanguage, OcrOptions};
+    let options = props.options;
+    let change_language = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            let language = match event
+                .target_unchecked_into::<HtmlSelectElement>()
+                .value()
+                .as_str()
+            {
+                "eng" => OcrLanguage::Eng,
+                "ron" => OcrLanguage::Ron,
+                _ => OcrLanguage::RonEng,
+            };
+            cb.emit(OcrOptions {
+                language,
+                ..options
+            });
+        })
+    };
+    let change_dpi = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            if let Ok(dpi) = event
+                .target_unchecked_into::<HtmlSelectElement>()
+                .value()
+                .parse::<f32>()
+            {
+                cb.emit(OcrOptions { dpi, ..options });
+            }
+        })
+    };
+    let change_pdf = {
+        let cb = props.on_change.clone();
+        Callback::from(move |event: Event| {
+            cb.emit(OcrOptions {
+                searchable_pdf: event.target_unchecked_into::<HtmlInputElement>().checked(),
+                ..options
+            });
+        })
+    };
+    html! {
+        <>
+            <div class="two-col-fields">
+                <div class="range-field">
+                    <label class="field-label" for="ocr-language">{"Limba documentului"}</label>
+                    <select id="ocr-language" disabled={props.disabled} onchange={change_language}>
+                        <option value="ron" selected={options.language == OcrLanguage::Ron}>{"Română"}</option>
+                        <option value="ron_eng" selected={options.language == OcrLanguage::RonEng}>{"Română + engleză"}</option>
+                        <option value="eng" selected={options.language == OcrLanguage::Eng}>{"Engleză"}</option>
+                    </select>
+                </div>
+                <div class="range-field">
+                    <label class="field-label" for="ocr-dpi">{"Rezoluție OCR"}</label>
+                    <select id="ocr-dpi" disabled={props.disabled} onchange={change_dpi}>
+                        <option value="144" selected={(options.dpi - 144.0).abs() < f32::EPSILON}>{"144 DPI · rapid"}</option>
+                        <option value="200" selected={(options.dpi - 200.0).abs() < f32::EPSILON}>{"200 DPI · recomandat"}</option>
+                        <option value="240" selected={(options.dpi - 240.0).abs() < f32::EPSILON}>{"240 DPI · text mic"}</option>
+                    </select>
+                </div>
+            </div>
+            <label class="checkbox-row" for="ocr-searchable">
+                <input id="ocr-searchable" type="checkbox" checked={options.searchable_pdf} disabled={props.disabled} onchange={change_pdf} />
+                <span>{"Creează și PDF cu strat de text selectabil"}</span>
+            </label>
+            <div class="notice">{"Recunoaștere locală Tesseract WASM. Modelele sunt descărcate de la același origin la prima utilizare. Alege limba documentului pentru recunoașterea diacriticelor. Maximum 12 pagini pe cerere și 2400 px pe latură. PDF-ul rezultat păstrează paginile originale și adaugă text invizibil pe paginile fără text extractibil."}</div>
+        </>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct OcrReportPanelProps {
+    pub report: crate::worker::OcrReport,
+    pub preview: String,
+    pub duration_ms: u64,
+}
+
+#[function_component(OcrReportPanel)]
+pub fn ocr_report_panel(props: &OcrReportPanelProps) -> Html {
+    use crate::worker::OcrLayerStatus;
+    html! {
+        <div class="results" aria-live="polite">
+            <div class="results-header">
+                <h2>{"Rezultat OCR"}</h2>
+                <div class="perf-metrics">
+                    <span>{format!("{} pagini · {} ms", props.report.pages.len(), props.duration_ms)}</span>
+                </div>
+            </div>
+            <div class="pdfa-checks">
+                {props.report.pages.iter().map(|page| html! {
+                    <div class="pdfa-check-row">
+                        <div>
+                            <strong>{format!("Pagina {}", page.page_number)}</strong>
+                            <small>{format!("{} linii · scor OCR {:.0}/100", page.recognized_lines, page.confidence)}</small>
+                        </div>
+                        <small>{match page.layer {
+                            OcrLayerStatus::Added => "Strat de text adăugat",
+                            OcrLayerStatus::TextOnly => "Export text",
+                            OcrLayerStatus::ExistingText => "Text existent păstrat",
+                            OcrLayerStatus::UnreadableText => "Strat omis: textul existent nu a putut fi verificat",
+                            OcrLayerStatus::Empty => "Fără text recunoscut",
+                        }}</small>
+                    </div>
+                }).collect::<Html>()}
+            </div>
+            if props.report.replaced_characters > 0 {
+                <p class="notice">{format!("{} caractere fără glif au fost înlocuite în stratul PDF. Fișierul TXT păstrează textul OCR.", props.report.replaced_characters)}</p>
+            }
+            <label class="field-label" for="ocr-preview">{"Previzualizare text OCR (max. 32 KiB)"}</label>
+            <textarea id="ocr-preview" class="pem-textarea" rows="8" readonly=true value={props.preview.clone()} />
+        </div>
+    }
+}

@@ -36,6 +36,100 @@ function makePdf(labels) {
   return pdf;
 }
 
+async function testOcr(browser) {
+  // Generate an image-only multilingual scan using the real browser canvas,
+  // then wrap it into PDF using the normal image converter.
+  const scanPath = path.join(browser.workDir, "scan.png");
+  const encoded = await browser.evaluate(`(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 760;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#000";
+    context.font = "52px DejaVu Sans, sans-serif";
+    context.fillText("România este o țară.", 80, 190);
+    context.fillText("Știință și educație.", 80, 300);
+    context.fillText("English scanned invoice.", 80, 410);
+    return canvas.toDataURL("image/png").split(",")[1];
+  })()`);
+  await writeFile(scanPath, Buffer.from(encoded, "base64"));
+
+  await browser.navigate("/images-to-pdf", "#image-page-size");
+  await browser.selectFiles([scanPath]);
+  await browser.click(".process-button:not(.account-submit)");
+  const scan = await browser.download("images-to-pdf-1.pdf");
+  assert.equal(execFileSync("pdftotext", [scan, "-"], { encoding: "utf8" }).trim(), "");
+
+  await browser.navigate("/ocr", "#ocr-language");
+  await browser.selectFiles([scan]);
+  await browser.evaluate(`(() => {
+    const field = document.querySelector("#ocr-language");
+    field.value = "ron";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await browser.click(".process-button:not(.account-submit)");
+  await browser.waitForExpression(
+    "document.body.innerText.includes('Rezultat OCR') || !!document.querySelector('.notice.error')",
+    "local OCR result",
+    180_000,
+  );
+  const error = await browser.evaluate("document.querySelector('.notice.error')?.textContent || ''");
+  assert.equal(error, "", "OCR browser error");
+  await browser.waitForExpression("document.body.innerText.includes('Strat de text adăugat')", "invisible OCR layer");
+  const text = await readFile(await browser.download("ocr-text.txt"), "utf8");
+  assert(text.includes("România"), "Romanian OCR text");
+  assert(text.includes("țară"), `Romanian OCR diacritics: ${JSON.stringify(text)}`);
+  assert(text.includes("English scanned invoice"), "English OCR text");
+  const output = await browser.download("ocr-1.pdf");
+  execFileSync("qpdf", ["--check", output], { stdio: "pipe" });
+  const extracted = execFileSync("pdftotext", [output, "-"], { encoding: "utf8" });
+  assert(extracted.includes("România") && extracted.includes("țară"), "searchable Unicode PDF");
+  assert(extracted.includes("English scanned invoice"), "searchable English text");
+
+  // Rasterization at the same DPI confirms that the OCR layer is invisible.
+  const before = path.join(browser.workDir, "ocr-before");
+  const after = path.join(browser.workDir, "ocr-after");
+  execFileSync("pdftoppm", ["-r", "72", "-png", "-singlefile", scan, before], { stdio: "pipe" });
+  execFileSync("pdftoppm", ["-r", "72", "-png", "-singlefile", output, after], { stdio: "pipe" });
+  assert((await readFile(before + ".png")).equals(await readFile(after + ".png")), "OCR must preserve page appearance");
+  // Reprocessing an already searchable PDF in mixed-language mode must
+  // preserve the existing text layer and still export OCR text.
+  const searchable = path.join(browser.workDir, "searchable.pdf");
+  const originalBytes = await readFile(output);
+  await writeFile(searchable, originalBytes);
+  await browser.navigate("/merge", "#operation");
+  await browser.navigate("/ocr", "#ocr-language");
+  await browser.selectFiles([searchable]);
+  await browser.evaluate(`(() => {
+    const field = document.querySelector("#ocr-language");
+    field.value = "ron_eng";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await browser.click(".process-button:not(.account-submit)");
+  await browser.waitForExpression("document.body.innerText.includes('Text existent păstrat')", "existing text preservation", 180_000);
+  const mixed = await readFile(await browser.download("ocr-text.txt"), "utf8");
+  assert(mixed.includes("România") && mixed.includes("English scanned invoice"), "mixed OCR text");
+  assert((await readFile(await browser.download("ocr-1.pdf"))).equals(originalBytes), "no duplicate OCR layer");
+
+  await browser.navigate("/merge", "#operation");
+  await browser.navigate("/ocr", "#ocr-language");
+  await browser.selectFiles([scan]);
+  await browser.evaluate(`(() => {
+    const field = document.querySelector("#ocr-language");
+    field.value = "eng";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await browser.click("#ocr-searchable");
+  await browser.click(".process-button:not(.account-submit)");
+  await browser.waitForExpression("document.body.innerText.includes('Export text')", "English text-only OCR", 180_000);
+  const english = await readFile(await browser.download("ocr-text.txt"), "utf8");
+  assert(english.includes("English scanned invoice"), "English OCR");
+  assert(await browser.evaluate("!document.querySelector('a[download=\"ocr-1.pdf\"]')"), "text-only OCR must not create PDF output");
+  console.log("Romanian, English and mixed OCR, UTF-8 export and preserved searchable PDF passed");
+}
+
 export async function testPdf(browser) {
   const original = path.join(browser.workDir, "original.pdf");
   const revised = path.join(browser.workDir, "revised.pdf");
@@ -93,12 +187,13 @@ export async function testPdf(browser) {
   assert.equal(result.outlines[0].kids[0].title, "Capitole");
   assert.equal(result.outlines[0].kids[0].destpageposfrom1, 2);
   console.log("Chained Unicode bookmark PDF passed");
+  await testOcr(browser);
 
   await browser.waitFor(() => {
     return browser.requests.slice(requestStart).filter(
       (request) => request.url === browser.origin + "/api/v1/telemetry/pdf-operations" &&
         request.method === "POST" && request.status === 202,
-    ).length >= 4;
+    ).length >= 8;
   }, "PDF operation telemetry");
   const requests = browser.requests.slice(requestStart);
   for (const request of requests) {

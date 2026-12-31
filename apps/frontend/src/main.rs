@@ -11,8 +11,8 @@ use gloo::events::EventListener;
 use gloo::net::http::Request;
 use panels::{
     AnnotatePanel, BookmarksPanel, ComparePanel, CompareReportPanel, DecryptPanel, EncryptPanel,
-    FillFormPanel, NupPanel, OutputPdfPreviewer, PdfAPanel, PdfAReportPanel, RenderPagesPanel,
-    SignPanel, VerifyInputPanel, VerifyReportPanel,
+    FillFormPanel, NupPanel, OcrPanel, OcrReportPanel, OutputPdfPreviewer, PdfAPanel,
+    PdfAReportPanel, RenderPagesPanel, SignPanel, VerifyInputPanel, VerifyReportPanel,
 };
 use seo::{
     TOOLS, initial_operation_from_location, operation_from_path, seo_for, sync_head_and_url,
@@ -30,16 +30,16 @@ use web_sys::{
 use worker::{
     AnnotationItem, BookmarkEntry, CompareOptions, CompareReport, CompressOptions, DocumentInfo,
     EncryptOptions, FormFieldInfo, FormFillOptions, ImagePageSize, ImagesToPdfOptions,
-    MetadataUpdate, NupOptions, Operation, OperationOptions, PageNumberOptions, PageNumberPosition,
-    PageRange, PdfAConvertOptions, PdfAValidationReport, PdfPermissions, PdfRect, RedactionRegion,
-    RenderOptions, SignOptions, SignatureVerificationReport, VisibleSignatureStamp,
-    WatermarkOptions, WorkerResponse,
+    MetadataUpdate, NupOptions, OcrOptions, OcrReport, Operation, OperationOptions,
+    PageNumberOptions, PageNumberPosition, PageRange, PdfAConvertOptions, PdfAValidationReport,
+    PdfPermissions, PdfRect, RedactionRegion, RenderOptions, SignOptions,
+    SignatureVerificationReport, VisibleSignatureStamp, WatermarkOptions, WorkerResponse,
 };
 use yew::prelude::*;
 
 const MAX_WATERMARK_CHARS: usize = 256;
 
-const CHAIN_TARGETS: [(Operation, &str); 17] = [
+const CHAIN_TARGETS: [(Operation, &str); 18] = [
     (Operation::Compress, "Compress"),
     (Operation::Annotate, "Adnotează"),
     (Operation::FillForm, "Formulare"),
@@ -54,6 +54,7 @@ const CHAIN_TARGETS: [(Operation, &str); 17] = [
     (Operation::VerifySignatures, "Verifică"),
     (Operation::Encrypt, "Protejează"),
     (Operation::RenderPages, "PDF → PNG"),
+    (Operation::Ocr, "OCR"),
     (Operation::Split, "Split"),
     (Operation::Rotate, "Rotate"),
     (Operation::ExtractImages, "Extrage imagini"),
@@ -85,7 +86,13 @@ fn app() -> Html {
     let inspecting = use_state(|| false);
     let page_thumbnails = use_state(BTreeMap::<u32, String>::new);
     let active_preview_url = use_state(|| None::<String>);
-    let range_text = use_state(|| "1-1".to_owned());
+    let range_text = use_state(|| {
+        if *operation == Operation::Ocr {
+            String::new()
+        } else {
+            "1-1".to_owned()
+        }
+    });
     let angle_degrees = use_state(|| 90_i16);
     let order_text = use_state(String::new);
     let crop_text = use_state(|| "0, 0, 595, 842".to_owned());
@@ -154,6 +161,8 @@ fn app() -> Html {
         gap: 12.0,
     });
     let bookmark_text = use_state(String::new);
+    let ocr_options = use_state(OcrOptions::default);
+    let ocr_report = use_state(|| None::<(OcrReport, String, u64)>);
     let output_preview = use_state(|| None::<(File, String, u32, u32)>);
     let output_preview_url = use_state(|| None::<String>);
     let output_preview_loading = use_state(|| false);
@@ -542,6 +551,7 @@ fn app() -> Html {
         let form_values = form_values.clone();
         let pdfa_report = pdfa_report.clone();
         let compare_report = compare_report.clone();
+        let ocr_report = ocr_report.clone();
         let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let error = error.clone();
@@ -564,6 +574,7 @@ fn app() -> Html {
             verify_report.set(None);
             pdfa_report.set(None);
             compare_report.set(None);
+            ocr_report.set(None);
             output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
@@ -594,6 +605,7 @@ fn app() -> Html {
         let form_values = form_values.clone();
         let pdfa_report = pdfa_report.clone();
         let compare_report = compare_report.clone();
+        let ocr_report = ocr_report.clone();
         let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let error = error.clone();
@@ -616,6 +628,7 @@ fn app() -> Html {
             verify_report.set(None);
             pdfa_report.set(None);
             compare_report.set(None);
+            ocr_report.set(None);
             output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
@@ -688,6 +701,7 @@ fn app() -> Html {
         let verify_report = verify_report.clone();
         let pdfa_report = pdfa_report.clone();
         let compare_report = compare_report.clone();
+        let ocr_report = ocr_report.clone();
         let output_preview = output_preview.clone();
         Callback::from(move |incoming: Vec<File>| {
             let is_images_mode = *operation == Operation::ImagesToPdf;
@@ -732,6 +746,7 @@ fn app() -> Html {
             verify_report.set(None);
             pdfa_report.set(None);
             compare_report.set(None);
+            ocr_report.set(None);
             output_preview.set(None);
             revoke_downloads(&downloads);
             downloads.set(Vec::new());
@@ -872,12 +887,14 @@ fn app() -> Html {
         let form_flatten = form_flatten.clone();
         let compare_options = compare_options.clone();
         let nup_options = nup_options.clone();
+        let ocr_options = ocr_options.clone();
         let bookmark_text = bookmark_text.clone();
         let pdfa_validate_only = pdfa_validate_only.clone();
         let pdfa_title = pdfa_title.clone();
         let pdfa_author = pdfa_author.clone();
         let pdfa_report = pdfa_report.clone();
         let compare_report = compare_report.clone();
+        let ocr_report = ocr_report.clone();
         let output_preview = output_preview.clone();
         let zip_download = zip_download.clone();
         let busy = busy.clone();
@@ -918,6 +935,7 @@ fn app() -> Html {
                         | Operation::ExtractImages
                         | Operation::PageNumbers
                         | Operation::RenderPages
+                        | Operation::Ocr
                 ) && !range_text.trim().is_empty())
             {
                 match parse_ranges(&range_text) {
@@ -1117,6 +1135,7 @@ fn app() -> Html {
             let comparison_names =
                 compare.map(|_| [selected_files[0].name(), selected_files[1].name()]);
             let nup = (current_operation == Operation::Nup).then_some(*nup_options);
+            let ocr = (current_operation == Operation::Ocr).then_some(*ocr_options);
             let bookmarks = if current_operation == Operation::SetBookmarks {
                 match parse_bookmarks(&bookmark_text) {
                     Ok(entries) => entries,
@@ -1136,6 +1155,7 @@ fn app() -> Html {
             verify_report.set(None);
             pdfa_report.set(None);
             compare_report.set(None);
+            ocr_report.set(None);
             output_preview.set(None);
             revoke_opt_download(&zip_download);
             zip_download.set(None);
@@ -1149,6 +1169,7 @@ fn app() -> Html {
             let verify_report = verify_report.clone();
             let pdfa_report = pdfa_report.clone();
             let compare_report = compare_report.clone();
+            let ocr_report = ocr_report.clone();
             spawn_local(async move {
                 let request = match worker::read_request(
                     effective_operation,
@@ -1175,6 +1196,7 @@ fn app() -> Html {
                         compare,
                         nup,
                         bookmarks,
+                        ocr,
                     },
                 )
                 .await
@@ -1230,6 +1252,42 @@ fn app() -> Html {
                         }) => {
                             verify_report.set(Some((report, duration_ms)));
                             report_telemetry(Operation::VerifySignatures, "success", duration_ms);
+                        }
+                        Ok(WorkerResponse::OcrCompleted {
+                            files,
+                            report,
+                            duration_ms,
+                        }) => {
+                            let preview = files
+                                .iter()
+                                .find(|file| file.name == "ocr-text.txt")
+                                .map(|file| {
+                                    let bytes = file
+                                        .bytes
+                                        .subarray(0, file.bytes.length().min(32_768))
+                                        .to_vec();
+                                    String::from_utf8_lossy(&bytes).into_owned()
+                                })
+                                .unwrap_or_default();
+                            let output = files
+                                .into_iter()
+                                .filter_map(|file| match file.into_download() {
+                                    Ok(file) => Some(file),
+                                    Err(message) => {
+                                        callback_error.set(Some(message));
+                                        None
+                                    }
+                                })
+                                .collect::<Vec<_>>();
+                            let output_bytes = output.iter().map(|file| file.size_bytes).sum();
+                            process_summary.set(Some(ProcessSummary {
+                                duration_ms,
+                                input_bytes,
+                                output_bytes,
+                            }));
+                            downloads.set(output);
+                            ocr_report.set(Some((report, preview, duration_ms)));
+                            report_telemetry(Operation::Ocr, "success", duration_ms);
                         }
                         Ok(WorkerResponse::Compared {
                             files,
@@ -1391,6 +1449,7 @@ fn app() -> Html {
     let is_extract_text = *operation == Operation::ExtractText;
     let is_extract_images = *operation == Operation::ExtractImages;
     let is_render_pages = *operation == Operation::RenderPages;
+    let is_ocr = *operation == Operation::Ocr;
     let is_redact = *operation == Operation::Redact;
     let is_encrypt = *operation == Operation::Encrypt;
     let is_decrypt = *operation == Operation::Decrypt;
@@ -1417,7 +1476,8 @@ fn app() -> Html {
         || is_extract_text
         || is_extract_images
         || is_page_numbers
-        || is_render_pages;
+        || is_render_pages
+        || is_ocr;
     let total_selected_bytes = total_file_bytes(&files);
     let file_summary = if files.is_empty() {
         "Niciun fișier selectat".to_owned()
@@ -1707,6 +1767,8 @@ fn app() -> Html {
                                 "Pagini pentru extragerea textului"
                             } else if is_extract_images {
                                 "Pagini pentru extragerea imaginilor"
+                            } else if is_ocr {
+                                "Pagini pentru OCR"
                             } else if is_render_pages {
                                 "Pagini de randat ca PNG"
                             } else if is_delete_pages {
@@ -2607,6 +2669,12 @@ fn app() -> Html {
                     />
                 }
 
+                if is_ocr {
+                    <OcrPanel options={*ocr_options} disabled={*busy} on_change={{
+                        let ocr_options = ocr_options.clone();
+                        Callback::from(move |options| ocr_options.set(options))
+                    }} />
+                }
                 if is_compare {
                     <ComparePanel options={*compare_options} disabled={*busy} on_change={{
                         let compare_options = compare_options.clone();
@@ -2681,6 +2749,9 @@ fn app() -> Html {
 
                 if is_compare && let Some((report, names, duration_ms)) = &*compare_report {
                     <CompareReportPanel report={report.clone()} names={names.clone()} duration_ms={*duration_ms} />
+                }
+                if is_ocr && let Some((report, preview, duration_ms)) = &*ocr_report {
+                    <OcrReportPanel report={report.clone()} preview={preview.clone()} duration_ms={*duration_ms} />
                 }
                 if !downloads.is_empty() {
                     <div class="results" aria-live="polite">
@@ -2812,7 +2883,7 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Zero upload de documente"}</h3>
-                        <p>{"Conținutul PDF, formularele, parolele și cheile de semnare nu părăsesc browserul. 26 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
+                        <p>{"Conținutul PDF, formularele, parolele și cheile de semnare nu părăsesc browserul. 27 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
                     </article>
                     <article class="feature-card">
                         <h3>{"Randare locală & previzualizare rezultat"}</h3>
@@ -2826,7 +2897,7 @@ fn app() -> Html {
                     </details>
                     <details class="faq-item">
                         <summary>{"Ce operații PDF sunt suportate momentan?"}</summary>
-                        <p>{"26 de operații: Merge, Split, Compress, Delete Pages, Imagini JPG/PNG → PDF, PDF → Imagini PNG, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, PDF/A-2b (ISO 19005-2 + validare), Comparare vizuală, N-Up vectorial, Semne de carte, Extract Text UTF-8, Extrage imagini, Redact permanent, Protejează AES-256, Deblochează, Semnează PKCS#7, Verifică semnături X.509 și Flatten — plus arhivare ZIP și previzualizare rezultat."}</p>
+                        <p>{"27 de operații: Merge, Split, Compress, Delete Pages, Imagini JPG/PNG → PDF, PDF → Imagini PNG, Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, PDF/A-2b (ISO 19005-2 + validare), Comparare vizuală, N-Up vectorial, Semne de carte, OCR română/engleză, Extract Text UTF-8, Extrage imagini, Redact permanent, Protejează AES-256, Deblochează, Semnează PKCS#7, Verifică semnături X.509 și Flatten — plus arhivare ZIP și previzualizare rezultat."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Funcționează și cu PDF-uri protejate prin parolă?"}</summary>
