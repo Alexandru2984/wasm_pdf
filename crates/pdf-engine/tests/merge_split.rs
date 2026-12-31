@@ -1,7 +1,8 @@
 mod common;
 
 use common::{document_with_pages, normalize_text};
-use lopdf::Document;
+use lopdf::xref::XrefType;
+use lopdf::{Document, Object, Stream, dictionary};
 use pdf_engine::{Error, PageRange, merge, split};
 use pretty_assertions::assert_eq;
 
@@ -16,6 +17,90 @@ fn merges_documents_in_input_order() {
     assert_eq!(merged.get_pages().len(), 3);
     assert_eq!(
         normalize_text(&merged.extract_text(&[1, 2, 3]).expect("text extraction")),
+        "first\nsecond\nthird"
+    );
+}
+
+// Some producers allocate the catalogue before page objects, leaving the
+// final page with the highest object ID in the source PDF.
+fn catalogue_first_pdf(labels: &[&str]) -> Vec<u8> {
+    let mut document = Document::with_version("1.4");
+    document.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
+    let catalog_id = document.new_object_id();
+    let pages_id = document.new_object_id();
+    let font_id = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let mut kids = Vec::new();
+    for label in labels {
+        let stream_id = document.add_object(Stream::new(
+            dictionary! {},
+            format!("BT /F1 24 Tf 72 720 Td ({label}) Tj ET").into_bytes(),
+        ));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => stream_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+        });
+        kids.push(Object::Reference(page_id));
+    }
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => kids,
+            "Count" => u32::try_from(labels.len()).expect("page count fits"),
+        }),
+    );
+    document.objects.insert(
+        catalog_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Catalog", "Pages" => pages_id,
+        }),
+    );
+    document.trailer.set("Root", catalog_id);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("test PDF should save");
+    bytes
+}
+
+#[test]
+fn merge_reserves_page_ids_before_allocating_the_new_page_tree() {
+    let source = catalogue_first_pdf(&["first", "second"]);
+    let other = catalogue_first_pdf(&["third"]);
+    let merged = Document::load_mem(&merge(&[source, other]).expect("merge should succeed"))
+        .expect("merged PDF should load");
+    let tree_id = merged
+        .catalog()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let kids = merged
+        .get_dictionary(tree_id)
+        .unwrap()
+        .get(b"Kids")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(kids.len(), 3);
+    for kid in kids {
+        let page_id = kid.as_reference().unwrap();
+        assert_ne!(page_id, tree_id);
+        assert_eq!(
+            merged
+                .get_dictionary(page_id)
+                .unwrap()
+                .get(b"Type")
+                .unwrap()
+                .as_name()
+                .unwrap(),
+            b"Page"
+        );
+    }
+    assert_eq!(merged.get_pages().len(), 3);
+    assert_eq!(
+        normalize_text(&merged.extract_text(&[1, 2, 3]).unwrap()),
         "first\nsecond\nthird"
     );
 }

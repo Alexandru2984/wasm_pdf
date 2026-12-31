@@ -65,6 +65,8 @@ pub fn merge(documents: &[Vec<u8>]) -> Result<Vec<u8>> {
         .objects
         .keys()
         .map(|(object_number, _)| *object_number)
+        // Pages are staged separately and may have the highest source ID.
+        .chain(pages.iter().map(|(page_id, _)| page_id.0))
         .max()
         .unwrap_or_default();
     let pages_id = output.new_object_id();
