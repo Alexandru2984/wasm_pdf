@@ -1,5 +1,6 @@
 //! Native Axum API and platform-neutral service boundaries.
 
+mod ai;
 mod auth;
 mod config;
 mod database;
@@ -13,6 +14,7 @@ mod webhooks;
 
 use std::time::Instant;
 
+pub use ai::AiService;
 pub use auth::AuthService;
 pub use config::{
     AuthConfig, Config, DatabaseConfig, EmailConfig, Environment, MaintenanceConfig,
@@ -35,6 +37,7 @@ pub struct AppState {
     pub auth: Option<AuthService>,
     pub storage: Option<StorageService>,
     pub webhooks: Option<WebhookService>,
+    pub ai: Option<AiService>,
 }
 
 impl AppState {
@@ -46,6 +49,7 @@ impl AppState {
             auth: None,
             storage: None,
             webhooks: None,
+            ai: None,
         }
     }
 

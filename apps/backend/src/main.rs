@@ -1,8 +1,8 @@
 use anyhow::Context;
 use backend::{
-    AppState, AuthService, Config, Database, DatabaseConfig, EmailService, MaintenanceConfig,
-    MaintenanceService, Metrics, RuntimeDatabaseRole, StorageService, WebhookService, build_router,
-    init_tracing,
+    AiService, AppState, AuthService, Config, Database, DatabaseConfig, EmailService,
+    MaintenanceConfig, MaintenanceService, Metrics, RuntimeDatabaseRole, StorageService,
+    WebhookService, build_router, init_tracing,
 };
 use std::{
     io::{Read, Write},
@@ -83,7 +83,9 @@ async fn main() -> anyhow::Result<()> {
         StorageService::from_env(database.clone(), config.environment, state.metrics.clone())
             .await?;
     let storage_worker = state.storage.as_ref().map(StorageService::spawn_cleanup);
-    state.webhooks = WebhookService::from_env(database, &config, state.metrics.clone()).await?;
+    state.webhooks =
+        WebhookService::from_env(database.clone(), &config, state.metrics.clone()).await?;
+    state.ai = AiService::from_env(database, config.environment, state.metrics.clone())?;
     let webhook_worker = state
         .webhooks
         .as_ref()
