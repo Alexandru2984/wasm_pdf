@@ -22,12 +22,17 @@ postgres="$prefix-postgres"
 backend="$prefix-backend"
 frontend="$prefix-frontend"
 storage="$prefix-storage"
+receiver_pid=
 cleanup() {
   local result=$?
   if (( result != 0 )); then
     docker logs --tail 30 "$backend" >&2 || true
     docker logs --tail 20 "$frontend" >&2 || true
     docker logs --tail 20 "$storage" >&2 || true
+  fi
+  if [[ -n $receiver_pid ]]; then
+    kill "$receiver_pid" 2>/dev/null || true
+    wait "$receiver_pid" 2>/dev/null || true
   fi
   docker rm -fv "$frontend" "$backend" "$postgres" "$storage" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
@@ -43,6 +48,8 @@ runtime_password=$(random_secret)
 jwt_secret=$(random_secret)
 storage_key=$(random_secret)
 storage_secret=$(random_secret)
+webhook_signing_key=$(random_secret)
+webhook_control_token=$(random_secret)
 storage_provider=${E2E_STORAGE_PROVIDER:-r2}
 storage_region=auto
 if [[ $storage_provider == s3 ]]; then
@@ -61,6 +68,20 @@ port=$(node --input-type=module -e '
 origin="http://localhost:$port"
 
 docker network create "$network" >/dev/null
+# Bind the test receiver exclusively to this Docker bridge, without a public port.
+receiver_host=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$network")
+E2E_WEBHOOK_CONTROL_TOKEN="$webhook_control_token" node scripts/browser-e2e/webhook-receiver.mjs "$receiver_host" "$work_dir/webhook.port" &
+receiver_pid=$!
+for _ in $(seq 1 60); do
+  if [[ -s $work_dir/webhook.port ]]; then
+    break
+  fi
+  sleep 1
+done
+receiver_port=$(cat "$work_dir/webhook.port")
+receiver_origin="http://webhook-receiver:$receiver_port"
+receiver_control="http://$receiver_host:$receiver_port"
+
 docker run --detach --name "$postgres" --network "$network" --network-alias postgres \
   -e POSTGRES_DB=pdf_editor -e POSTGRES_USER=pdf_editor \
   -e POSTGRES_PASSWORD="$owner_password" \
@@ -118,6 +139,9 @@ docker run --detach --name "$backend" --network "$network" --network-alias backe
   -e STORAGE_ENABLED=true -e STORAGE_PROVIDER="$storage_provider" -e STORAGE_REGION="$storage_region" -e STORAGE_ENDPOINT="$storage_endpoint" \
   -e STORAGE_BUCKET=pdf-history-e2e -e STORAGE_ACCESS_KEY_ID="$storage_key" \
   -e STORAGE_SECRET_ACCESS_KEY="$storage_secret" \
+  --add-host "webhook-receiver:$receiver_host" --add-host "webhook-receiver.example.test:$receiver_host" \
+  -e WEBHOOKS_ENABLED=true -e WEBHOOK_SIGNING_KEY="$webhook_signing_key" \
+  -e WEBHOOK_ALLOWED_ORIGINS="$receiver_origin,https://webhook-receiver.example.test" \
   -e EMAIL_DELIVERY_ENABLED=false -e RUST_LOG=backend=warn "$backend_image" >/dev/null
 
 docker run --detach --name "$frontend" --network "$network" \
@@ -132,4 +156,6 @@ for _ in $(seq 1 60); do
 done
 curl --fail --silent --show-error --max-time 2 "$origin/health/ready" >/dev/null
 
-BROWSER_BIN="$browser" E2E_POSTGRES="$postgres" node scripts/browser-e2e/run.mjs "$origin" "$work_dir"
+BROWSER_BIN="$browser" E2E_POSTGRES="$postgres" \
+E2E_WEBHOOK_ORIGIN="$receiver_origin" E2E_WEBHOOK_CONTROL="$receiver_control" \
+E2E_WEBHOOK_CONTROL_TOKEN="$webhook_control_token" node scripts/browser-e2e/run.mjs "$origin" "$work_dir"

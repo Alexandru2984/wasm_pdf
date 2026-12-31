@@ -4,9 +4,8 @@ use axum::{
     Json, Router,
     body::to_bytes,
     extract::{DefaultBodyLimit, Path, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
+    http::{HeaderMap, StatusCode, header},
+    middleware,
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -21,6 +20,7 @@ use super::{
 use crate::{
     AppState,
     auth::{AuthError, RateLimitCategory, bearer_token},
+    http::{ApiError, no_store},
 };
 
 pub(crate) fn router() -> Router<AppState> {
@@ -41,39 +41,6 @@ pub(crate) fn router() -> Router<AppState> {
             Duration::from_secs(120),
         ))
         .layer(middleware::from_fn(no_store))
-}
-
-async fn no_store(request: Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-}
-
-#[derive(Debug)]
-enum ApiError {
-    Auth(AuthError),
-    Request(StatusCode, &'static str),
-}
-
-impl From<AuthError> for ApiError {
-    fn from(error: AuthError) -> Self {
-        Self::Auth(error)
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        match self {
-            Self::Auth(error) => error.into_response(),
-            Self::Request(status, message) => (
-                status,
-                Json(serde_json::json!({"error": {"message": message}})),
-            )
-                .into_response(),
-        }
-    }
 }
 
 fn unavailable() -> ApiError {

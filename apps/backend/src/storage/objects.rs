@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{DOWNLOAD_SECONDS, MAX_ACCOUNT_BYTES, MAX_OBJECTS, PART_BYTES, StorageService};
+use crate::webhooks::{StorageEvent, enqueue_storage};
 
 #[derive(FromRow, Serialize)]
 pub(super) struct StoredObject {
@@ -198,9 +199,14 @@ impl StorageService {
     }
 
     pub(super) async fn finish(&self, id: Uuid) -> Result<bool, sqlx::Error> {
-        let result = query("UPDATE storage_objects SET state = 'ready', upload_id = NULL, cleanup_after = now() WHERE id = $1 AND state = 'uploading' AND owner_id IS NOT NULL AND expires_at > now()")
-            .bind(id).execute(self.database.pool()).await?;
-        Ok(result.rows_affected() == 1)
+        let mut tx = self.database.pool().begin().await?;
+        let owner: Option<Uuid> = query_scalar("UPDATE storage_objects SET state = 'ready', ready_at = now(), upload_id = NULL, cleanup_after = now() WHERE id = $1 AND state = 'uploading' AND owner_id IS NOT NULL AND expires_at > now() RETURNING owner_id")
+            .bind(id).fetch_optional(&mut *tx).await?;
+        if let Some(user) = owner {
+            enqueue_storage(&mut tx, user, id, StorageEvent::Saved).await?;
+        }
+        tx.commit().await?;
+        Ok(owner.is_some())
     }
 
     pub(super) async fn schedule_delete(&self, id: Uuid) -> Result<(), sqlx::Error> {
@@ -346,10 +352,13 @@ impl StorageService {
                 ) => {}
             _ => anyhow::bail!("object deletion could not be verified"),
         }
-        query("DELETE FROM storage_objects WHERE id = $1 AND state = 'deleting'")
-            .bind(id)
-            .execute(self.database.pool())
-            .await?;
+        let mut tx = self.database.pool().begin().await?;
+        let deleted: Option<(Option<Uuid>, bool)> = query_as("DELETE FROM storage_objects WHERE id = $1 AND state = 'deleting' RETURNING owner_id, ready_at IS NOT NULL")
+            .bind(id).fetch_optional(&mut *tx).await?;
+        if let Some((Some(user), true)) = deleted {
+            enqueue_storage(&mut tx, user, id, StorageEvent::Deleted).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 }

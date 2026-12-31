@@ -13,7 +13,7 @@ use tower_http::timeout::TimeoutLayer;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{AppState, auth::AuthError};
 
 const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 const ROBOTS_TAG_HEADER: HeaderName = HeaderName::from_static("x-robots-tag");
@@ -36,12 +36,46 @@ pub fn router(state: AppState) -> Router {
             Duration::from_secs(30),
         ))
         .merge(crate::storage::router())
+        .merge(crate::webhooks::router())
         .layer(CatchPanicLayer::new())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             observe_request,
         ))
         .with_state(state)
+}
+
+pub(crate) async fn no_store(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[derive(Debug)]
+pub(crate) enum ApiError {
+    Auth(AuthError),
+    Request(StatusCode, &'static str),
+}
+
+impl From<AuthError> for ApiError {
+    fn from(error: AuthError) -> Self {
+        Self::Auth(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Auth(error) => error.into_response(),
+            Self::Request(status, message) => (
+                status,
+                Json(serde_json::json!({"error": {"message": message}})),
+            )
+                .into_response(),
+        }
+    }
 }
 
 async fn liveness() -> Json<HealthResponse> {

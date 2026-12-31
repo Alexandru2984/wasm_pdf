@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { Chrome } from "./chrome.mjs";
-import { testStorageApi, testStorageUi, stageStorageAccountDeletion, verifyStorageAccountDeletion } from "./storage.mjs";
+import { testStorageApi, testStorageUi, saveStorageFixture, verifyStorageAccountDeletion } from "./storage.mjs";
+import { testWebhookUnverified, testWebhookApi, startWebhookUi, finishWebhookUi, verifyWebhookAccountDeletion } from "./webhooks.mjs";
 
 const AUTH = "/api/v1/auth";
 const accountTitle = (name) =>
@@ -254,7 +255,9 @@ export async function testAuth(browser) {
   assertStatus(await api("/register", { method: "POST", body: alice }), 409, "email_taken");
   assertStatus(await api("/login", { method: "POST", body: { email: bob.email, password: "incorrect" } }), 401, "invalid_credentials");
   console.log("Account isolation, cookie flags and CSRF checks passed");
+  await testWebhookUnverified(browser, initial);
   await testStorageApi(browser, initial, bobSession);
+  const bobWebhook = await testWebhookApi(browser, initial, bobSession);
 
   const enrollment = await enrollBrowserPasskey(browser, alice);
   const credentialId = enrollment.registered.credential_id;
@@ -354,7 +357,9 @@ export async function testAuth(browser) {
   assertStatus(await api("/me", { token: current.access_token }), 401, "unauthorized");
   assertStatus(await api("/refresh", { method: "POST", cookie: loginCookie, csrf: current.csrf_token }), 401, "unauthorized");
   current = refreshed;
+  await startWebhookUi(browser);
   await testStorageUi(browser);
+  await finishWebhookUi(browser);
   assertStatus(await api(`/sessions/${otherAliceSessionId}`, {
     method: "DELETE", token: current.access_token,
   }), 204);
@@ -397,7 +402,7 @@ export async function testAuth(browser) {
   assertStatus(await api("/account", {
     method: "DELETE", token: newBob.access_token, body: { password: "wrong" },
   }), 401, "invalid_credentials");
-  const bobFile = await stageStorageAccountDeletion(browser, newBob);
+  const bobFile = await saveStorageFixture(browser, newBob);
   assertStatus(await api("/account", {
     method: "DELETE", token: newBob.access_token, body: { password: bob.password },
   }), 204);
@@ -422,5 +427,6 @@ export async function testAuth(browser) {
   assert(Number(limited.headers.get("retry-after")) > 0, "positive Retry-After");
   console.log("Distributed account rate limit passed");
   await verifyStorageAccountDeletion(bobFile);
+  await verifyWebhookAccountDeletion(bobWebhook, bobFile);
   await browser.command("WebAuthn.disable");
 }

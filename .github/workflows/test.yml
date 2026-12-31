@@ -99,9 +99,10 @@ jobs:
           SMTP_FROM_ADDRESS: no-reply@example.invalid
           STORAGE_ENDPOINT: https://example.invalid
           STORAGE_BUCKET: pdf-history-ci
+          WEBHOOK_ALLOWED_ORIGINS: https://hooks.example.invalid
         run: |
           docker compose -f docker-compose.yml -f compose.production.yml config --quiet
-          docker compose -f docker-compose.yml -f compose.production.yml -f compose.storage.yml config --quiet
+          docker compose -f docker-compose.yml -f compose.production.yml -f compose.storage.yml -f compose.webhooks.yml config --quiet
 
       - name: Validate Caddy configuration
         run: >-
@@ -145,7 +146,7 @@ jobs:
           cp infra/examples/deployment.env.example "$environment_file"
           chmod 0600 "$environment_file"
           tar --create --gzip --file "$archive" \
-            docker-compose.yml compose.production.yml compose.storage.yml infra scripts
+            docker-compose.yml compose.production.yml compose.storage.yml compose.webhooks.yml infra scripts
           checksum=$(sha256sum "$archive" | awk '{print $1}')
           DEPLOY_ROOT="$RUNNER_TEMP/deployment-root" \
           DEPLOY_ENV_FILE="$environment_file" \
