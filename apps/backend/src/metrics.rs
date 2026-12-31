@@ -72,11 +72,11 @@ impl Metrics {
     pub fn new() -> Self {
         let http_requests = Family::<HttpRequestLabels, Counter>::default();
         let http_duration = Family::<HttpDurationLabels, Histogram>::new_with_constructor(|| {
-            Histogram::new([0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0])
+            Histogram::new(backend_core::HTTP_BUCKETS)
         });
         let pdf_operations = Family::<PdfOperationLabels, Counter>::default();
         let pdf_duration = Family::<PdfDurationLabels, Histogram>::new_with_constructor(|| {
-            Histogram::new([0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0])
+            Histogram::new(backend_core::PDF_BUCKETS)
         });
         let email_deliveries = Family::<EmailDeliveryLabels, Counter>::default();
         let maintenance_deletions = Family::<MaintenanceLabels, Counter>::default();

@@ -7,11 +7,13 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use backend_core::{
+    HTTP_TIMEOUT_SECONDS, HealthResponse, MAX_BODY_BYTES, OPENMETRICS_CONTENT_TYPE, method_label,
+    request_id, telemetry::PdfOperationReport,
+};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::timeout::TimeoutLayer;
 use tracing::Instrument;
-use uuid::Uuid;
 
 use crate::{AppState, auth::AuthError};
 
@@ -30,10 +32,10 @@ pub fn router(state: AppState) -> Router {
             post(report_pdf_operation),
         )
         .fallback(not_found)
-        .layer(DefaultBodyLimit::max(1024 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(30),
+            Duration::from_secs(HTTP_TIMEOUT_SECONDS),
         ))
         .merge(crate::storage::router())
         .merge(crate::webhooks::router())
@@ -81,11 +83,7 @@ impl IntoResponse for ApiError {
 }
 
 async fn liveness() -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "ok",
-        version: env!("CARGO_PKG_VERSION"),
-        uptime_seconds: None,
-    })
+    Json(HealthResponse::live())
 }
 
 async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
@@ -100,24 +98,16 @@ async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
     };
     (
         status,
-        Json(HealthResponse {
-            status: if database_ready { "ready" } else { "not_ready" },
-            version: env!("CARGO_PKG_VERSION"),
-            uptime_seconds: Some(state.started_at.elapsed().as_secs()),
-        }),
+        Json(HealthResponse::ready(
+            database_ready,
+            state.started_at.elapsed().as_secs(),
+        )),
     )
 }
 
 async fn metrics(State(state): State<AppState>) -> Response {
     match state.metrics.encode() {
-        Ok(body) => (
-            [(
-                header::CONTENT_TYPE,
-                "application/openmetrics-text; version=1.0.0; charset=utf-8",
-            )],
-            body,
-        )
-            .into_response(),
+        Ok(body) => ([(header::CONTENT_TYPE, OPENMETRICS_CONTENT_TYPE)], body).into_response(),
         Err(error) => {
             tracing::error!(%error, "metrics_encoding_failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -137,13 +127,13 @@ async fn report_pdf_operation(
         )
         .await?;
     }
-    if !report.duration_ms.is_finite() || !(0.0..=86_400_000.0).contains(&report.duration_ms) {
+    if !report.valid_duration() {
         return Ok(StatusCode::BAD_REQUEST);
     }
     state.metrics.observe_pdf_operation(
         report.operation.as_label(),
         report.status.as_label(),
-        report.duration_ms / 1_000.0,
+        report.duration_seconds(),
     );
     tracing::info!(
         operation = report.operation.as_label(),
@@ -158,9 +148,7 @@ fn forwarded_ip(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| value.parse::<std::net::IpAddr>().is_ok())
+        .and_then(backend_core::forwarded_ip)
 }
 
 async fn not_found() -> StatusCode {
@@ -179,7 +167,12 @@ async fn observe_request(
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str)
         .to_owned();
-    let request_id = valid_request_id(&request).unwrap_or_else(|| Uuid::new_v4().to_string());
+    let request_id = request_id(
+        request
+            .headers()
+            .get(&REQUEST_ID_HEADER)
+            .and_then(|value| value.to_str().ok()),
+    );
     if let Ok(header_value) = HeaderValue::from_str(&request_id) {
         request
             .headers_mut()
@@ -195,9 +188,12 @@ async fn observe_request(
     let mut response = next.run(request).instrument(span).await;
     let status = response.status();
     let duration = started_at.elapsed();
-    state
-        .metrics
-        .observe_http(&method, &route, status.as_u16(), duration.as_secs_f64());
+    state.metrics.observe_http(
+        method_label(&method),
+        &route,
+        status.as_u16(),
+        duration.as_secs_f64(),
+    );
     tracing::info!(
         request_id = %request_id,
         method = %method,
@@ -216,118 +212,6 @@ async fn observe_request(
         .headers_mut()
         .insert(ROBOTS_TAG_HEADER, NOINDEX_HEADER_VALUE);
     response
-}
-
-fn valid_request_id(request: &Request) -> Option<String> {
-    let value = request.headers().get(&REQUEST_ID_HEADER)?.to_str().ok()?;
-    if value.is_empty()
-        || value.len() > 128
-        || !value.chars().all(|character| character.is_ascii_graphic())
-    {
-        return None;
-    }
-    Some(value.to_owned())
-}
-
-#[derive(Debug, Serialize)]
-struct HealthResponse {
-    status: &'static str,
-    version: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    uptime_seconds: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PdfOperationReport {
-    operation: PdfOperation,
-    status: OperationStatus,
-    duration_ms: f64,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum PdfOperation {
-    Merge,
-    Split,
-    Crop,
-    Flatten,
-    Rotate,
-    ExtractText,
-    Watermark,
-    Compress,
-    DeletePages,
-    ImagesToPdf,
-    PageNumbers,
-    UpdateMetadata,
-    ExtractImages,
-    RenderPages,
-    Encrypt,
-    Decrypt,
-    VerifySignatures,
-    BundleZip,
-    Annotate,
-    FillForm,
-    ValidatePdfA,
-    PdfA,
-    Compare,
-    Nup,
-    SetBookmarks,
-    Ocr,
-    Reorder,
-    Redact,
-    Sign,
-}
-
-impl PdfOperation {
-    const fn as_label(self) -> &'static str {
-        match self {
-            Self::Merge => "merge",
-            Self::Split => "split",
-            Self::Crop => "crop",
-            Self::Flatten => "flatten",
-            Self::Rotate => "rotate",
-            Self::ExtractText => "extract_text",
-            Self::Watermark => "watermark",
-            Self::Compress => "compress",
-            Self::DeletePages => "delete_pages",
-            Self::ImagesToPdf => "images_to_pdf",
-            Self::PageNumbers => "page_numbers",
-            Self::UpdateMetadata => "update_metadata",
-            Self::ExtractImages => "extract_images",
-            Self::RenderPages => "render_pages",
-            Self::Encrypt => "encrypt",
-            Self::Decrypt => "decrypt",
-            Self::VerifySignatures => "verify_signatures",
-            Self::BundleZip => "bundle_zip",
-            Self::Annotate => "annotate",
-            Self::FillForm => "fill_form",
-            Self::ValidatePdfA => "validate_pdf_a",
-            Self::PdfA => "pdf_a",
-            Self::Compare => "compare",
-            Self::Nup => "nup",
-            Self::SetBookmarks => "set_bookmarks",
-            Self::Ocr => "ocr",
-            Self::Reorder => "reorder",
-            Self::Redact => "redact",
-            Self::Sign => "sign",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum OperationStatus {
-    Success,
-    Error,
-}
-
-impl OperationStatus {
-    const fn as_label(self) -> &'static str {
-        match self {
-            Self::Success => "success",
-            Self::Error => "error",
-        }
-    }
 }
 
 #[cfg(test)]

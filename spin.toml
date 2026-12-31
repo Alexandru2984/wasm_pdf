@@ -1,0 +1,33 @@
+spin_manifest_version = 2
+
+[application]
+name = "wasm-pdf-backend"
+version = "0.1.0"
+description = "Portable health, current identity and telemetry API"
+
+[variables]
+database_url = { required = true, secret = true }
+database_host = { required = true }
+jwt_secret = { required = true, secret = true }
+jwt_issuer = { default = "wasm-pdf-editor" }
+jwt_audience = { default = "wasm-pdf-editor-web" }
+started_at_unix = { required = true }
+
+[[trigger.http]]
+route = "/..."
+component = "backend"
+
+[component.backend]
+source = "target/wasm32-wasip2/release/backend_spin.wasm"
+allowed_outbound_hosts = ["postgres://{{ database_host }}"]
+sqlite_databases = ["default"]
+
+[component.backend.variables]
+database_url = "{{ database_url }}"
+jwt_secret = "{{ jwt_secret }}"
+jwt_issuer = "{{ jwt_issuer }}"
+jwt_audience = "{{ jwt_audience }}"
+started_at_unix = "{{ started_at_unix }}"
+
+[component.backend.build]
+command = "cargo build --package backend-spin --target wasm32-wasip2 --release --locked"

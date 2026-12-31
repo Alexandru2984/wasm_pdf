@@ -1,0 +1,25 @@
+[package]
+name = "backend-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Portable backend contracts and access policies"
+
+[dependencies]
+hmac.workspace = true
+jsonwebtoken = { version = "10.4.0", default-features = false }
+serde.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "wasi")'.dependencies]
+signature = "2.2.0"
+
+[dev-dependencies]
+jsonwebtoken.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
