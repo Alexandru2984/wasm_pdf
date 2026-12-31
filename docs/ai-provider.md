@@ -1,5 +1,8 @@
 # Asistent AI opțional
 
+Întrebările cu surse din istoricul privat folosesc aceleași bugete și același
+provider. Vezi [indexul privat RAG](private-rag.md).
+
 Asistentul pentru chat, rezumare și reformulare este o integrare externă
 separată de cele 27 de instrumente PDF locale. Integrarea este dezactivată
 implicit și poate fi folosită de conturile cu email verificat.

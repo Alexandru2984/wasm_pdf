@@ -88,7 +88,9 @@ motorul PDF client-side.
   tranzacționale, idempotency, timeout, circuit breaker și metrici. Teste E2E
   cu provider izolat. Vezi [asistent AI](ai-provider.md).
 - pipeline RAG cu separarea tenant-urilor, filtrarea conținutului și citarea
-  surselor;
+  surselor — livrat cu extracție locală pe pagini, indexare textuală PostgreSQL
+  opt-in, căutare lexicală, acord separat pentru fragmente și citări validate.
+  Vezi [indexul privat RAG](private-rag.md);
 - timeouts, circuit breakers, bugete și metrici pentru toate apelurile externe.
 
 Conținutul ajunge la backend sau la un provider AI numai după o acțiune

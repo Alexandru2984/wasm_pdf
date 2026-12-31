@@ -604,6 +604,7 @@ pub enum WorkerRequest {
         request_id: String,
         document: Uint8Array,
         ranges: Vec<PageRange>,
+        index_pages: bool,
     },
     Flatten {
         request_id: String,
@@ -991,6 +992,7 @@ fn build_single_request(
             request_id,
             document,
             ranges: options.ranges,
+            index_pages: false,
         }),
         Operation::ExtractImages => Ok(WorkerRequest::ExtractImages {
             request_id,
@@ -1459,9 +1461,6 @@ fn attach_single_document_request(
         WorkerRequest::Split {
             document, ranges, ..
         }
-        | WorkerRequest::ExtractText {
-            document, ranges, ..
-        }
         | WorkerRequest::ExtractImages {
             document, ranges, ..
         }
@@ -1470,6 +1469,16 @@ fn attach_single_document_request(
         } => {
             attach_document(message, transfer, &document)?;
             set(message, "ranges", &ranges_to_js(ranges)?.into())
+        }
+        WorkerRequest::ExtractText {
+            document,
+            ranges,
+            index_pages,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())?;
+            set(message, "index_pages", &JsValue::from_bool(index_pages))
         }
         WorkerRequest::Rotate {
             document,

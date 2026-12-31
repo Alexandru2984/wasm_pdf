@@ -28,7 +28,7 @@ function generate(overrides = {}, key = randomUUID()) {
   return { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify(payload(overrides)) };
 }
 
-async function fixtureCalls() {
+export async function fixtureCalls() {
   const response = await fetch(`${control}/control/state`, { headers: { authorization: `Bearer ${controlToken}` }, signal: AbortSignal.timeout(5000) });
   assert.equal(response.status, 200);
   return (await response.json()).calls;

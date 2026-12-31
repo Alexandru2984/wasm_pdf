@@ -4,10 +4,10 @@ mod protocol;
 
 use pdf_engine::{
     Error as EngineError, ZipFileEntry, annotate, compare_pdfs, compress, convert_to_pdfa2b,
-    create_zip, crop, decrypt_pdf, delete_pages, encrypt_pdf, extract_images, extract_text,
-    fill_form, finish_ocr, flatten, images_to_pdf, inspect, inspect_form_fields, merge, nup,
-    page_numbers, prepare_ocr_pages, redact, render_pages, reorder, rotate, set_bookmarks,
-    sign_pdf, split, update_metadata, validate_pdfa2b, verify_signatures, watermark,
+    create_zip, crop, decrypt_pdf, delete_pages, encrypt_pdf, extract_images, extract_index_pages,
+    extract_text, fill_form, finish_ocr, flatten, images_to_pdf, inspect, inspect_form_fields,
+    merge, nup, page_numbers, prepare_ocr_pages, redact, render_pages, reorder, rotate,
+    set_bookmarks, sign_pdf, split, update_metadata, validate_pdfa2b, verify_signatures, watermark,
 };
 use protocol::{Operation, PROTOCOL_VERSION, WorkerFile, WorkerRequest, WorkerResponse};
 use wasm_bindgen::prelude::*;
@@ -213,6 +213,20 @@ fn execute_transform(
             options,
             ..
         } => single_pdf(operation, watermark(&document, &ranges, &options)),
+        WorkerRequest::ExtractText {
+            document,
+            index_pages: true,
+            ..
+        } => extract_index_pages(&document).map(|pages| {
+            pages
+                .into_iter()
+                .map(|(number, text)| {
+                    let mut file = WorkerFile::text_file(&format!("page-{number}.txt"), text);
+                    file.page_number = Some(number);
+                    file
+                })
+                .collect()
+        }),
         WorkerRequest::ExtractText {
             document, ranges, ..
         } => extract_text(&document, &ranges).map(|text| vec![WorkerFile::extracted_text(text)]),

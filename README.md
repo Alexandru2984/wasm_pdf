@@ -5,6 +5,8 @@ Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 telemetrie operațională și cereri de cont. PDF-urile rezultate pot fi salvate
 explicit în istoricul privat opțional, configurabil cu R2/S3. Asistentul AI
 opțional trimite fragmente de text numai după confirmarea fiecărei cereri.
+Indexul privat RAG permite căutarea și citarea documentelor salvate, cu
+acord separat pentru indexarea textului extras local.
 Verticalele livrate implementează 27 de
 instrumente PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, PDF →
 Imagini PNG, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode,
@@ -19,6 +21,10 @@ la interfață până la motorul PDF și observabilitate.
 > [roadmap](docs/roadmap.md).
 
 ## Ce este funcțional
+
+- index privat RAG opțional, cu extracție locală în Web Worker, căutare
+  PostgreSQL per cont, transfer selectiv și răspunsuri cu citări validate.
+  Vezi [contractul și configurarea RAG](docs/private-rag.md).
 
 - asistent AI opțional pentru chat cu textul selectat, rezumare și reformulare,
   cu adaptor OpenAI Responses, confirmare per cerere, cote, idempotency și

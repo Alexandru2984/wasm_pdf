@@ -33,6 +33,9 @@ pub enum RateLimitCategory {
     WebhookTest,
     AiAccount,
     AiGenerate,
+    RagAccount,
+    RagIndex,
+    RagSearch,
 }
 
 impl RateLimitCategory {
@@ -49,6 +52,9 @@ impl RateLimitCategory {
             Self::RecoveryIp => ("recovery_ip", 20, 3_600),
             Self::RecoveryIdentity => ("recovery_identity", 5, 3_600),
             Self::RecoveryConfirm => ("recovery_confirm", 10, 900),
+            Self::RagAccount => ("rag_account", 120, 60),
+            Self::RagIndex => ("rag_index", 20, 60),
+            Self::RagSearch => ("rag_search", 30, 60),
             Self::AiAccount => ("ai_account", 120, 60),
             Self::AiGenerate => ("ai_generate", 12, 60),
             Self::WebhookAccount => ("webhook_account", 120, 60),

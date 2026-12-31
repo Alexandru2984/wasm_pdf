@@ -61,6 +61,8 @@ pub enum WorkerRequest {
         request_id: String,
         document: serde_bytes::ByteBuf,
         ranges: Vec<PageRange>,
+        #[serde(default)]
+        index_pages: bool,
     },
     Flatten {
         protocol_version: u16,
