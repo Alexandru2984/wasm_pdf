@@ -2,11 +2,11 @@
 
 Editor PDF local-first construit ca workspace Rust. Documentele sunt procesate
 în browser, într-un Web Worker WebAssembly persistent, iar backend-ul primește
-numai telemetrie operațională. Verticalele livrate implementează 26 de
+numai telemetrie operațională. Verticalele livrate implementează 27 de
 instrumente PDF (Merge, Split, Compress, Delete Pages, Imagini → PDF, PDF →
 Imagini PNG, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode,
 Adnotează vectorial, Completează formulare AcroForm, Conversie/Validare
-PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, Extract Text, Extract Images, Redact real, Protejează AES-256,
+PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Extract Text, Extract Images, Redact real, Protejează AES-256,
 Deblochează, Semnare PKCS#7, Verificare semnături X.509, Flatten) plus Inspect
 live, randare vizuală `hayro`, previzualizare PDF rezultat și arhivare ZIP, de
 la interfață până la motorul PDF și observabilitate.
@@ -25,7 +25,7 @@ la interfață până la motorul PDF și observabilitate.
   interactiv AcroForm, previzualizare live pagină cu pagină a PDF-ului rezultat
   înainte de descărcare, înlănțuire directă în memorie a rezultatului (output
   chaining cu un click), arhivare `.zip` 1-click, inspector live cu detectare
-  automată a PDF-urilor criptate și rute dedicate pentru toate cele 26 de
+  automată a PDF-urilor criptate și rute dedicate pentru toate cele 27 de
   instrumente;
 - Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages,
   Imagini JPEG/PNG → PDF (fără recodare JPEG și cu `/SMask` pentru PNG RGBA),
@@ -38,7 +38,8 @@ la interfață până la motorul PDF și observabilitate.
   sincronizat, substituire Base-14, LZW → Flate, eliminare JS/acțiuni active),
   Comparare vizuală PDF (raport pe pagină și PNG de diferențe), N-Up vectorial
   (grilă, format, margini și spațiere), semne de carte Unicode ierarhice,
-  Extract Text, Extract Images (JPEG lossless + PNG cu `/SMask`), Redact real
+  OCR local în română și engleză (Tesseract WASM, export UTF-8 și strat text
+  invizibil opțional), Extract Text, Extract Images (JPEG lossless + PNG cu `/SMask`), Redact real
   cu eliminarea operatorilor de text/imagini/adnotări, criptare AES-256
   (ISO 32000-2 V5/R6), decriptare RC4/AES-128/AES-256, semnare PKCS#7 detached
   (ECDSA P-256 și RSA, update incremental + ștampilă vizuală Unicode),
@@ -160,7 +161,7 @@ Build-ul de producție al frontend-ului instalează versiunile fixate de
 Testele E2E rulează frontend-ul și backend-ul din imagini Docker, cu PostgreSQL
 temporar, migrații separate și rol de runtime cu privilegii limitate. Sunt
 necesare Node.js 22+, Chrome (`BROWSER_BIN` permite selectarea executabilului),
-Docker Compose, jq, curl, qpdf și Poppler (`pdftotext`).
+Docker Compose, jq, curl, qpdf, Poppler și fontul DejaVu Sans pentru fixture-ul OCR.
 
 ```bash
 docker build -f docker/frontend/Dockerfile -t wasm-pdf-frontend:ci .
@@ -293,6 +294,20 @@ elimină interactivitatea PDF, inclusiv adnotările, formularele și navigarea
 originală. Aplică Flatten înainte pentru a include aparențele câmpurilor.
 Semne de carte (`set_bookmarks`) înlocuiește cuprinsul PDF cu o ierarhie de
 titluri Unicode și destinații către pagini. O listă goală elimină cuprinsul.
+OCR (`ocr`) randează PDF-ul local și recunoaște textul prin Tesseract WASM,
+cu modele română și engleză (selectabile). Pentru română, formele istorice
+cu sedilă sunt normalizate la caracterele moderne cu virgulă. Exportă un TXT
+UTF-8 și, opțional, PDF-ul original cu un strat Unicode invizibil, selectabil, pe paginile fără
+text extractibil. Paginile cu text existent sunt omise la adăugarea stratului,
+dar rămân în exportul OCR text. Raportul afișează scorul de recunoaștere,
+numărul de linii și starea fiecărei pagini. Limitele sunt 12 pagini, 144–240
+DPI, 2400 px pe latură și 64 MP pe cerere.
+[Tesseract.js 7.0.0](https://github.com/naptha/tesseract.js/tree/v7.0.0) și
+[tessdata_fast 4.1.0](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0)
+sunt artefacte cu licență Apache-2.0, verificate prin SHA-256 în build-ul
+Docker (vezi [fetch-ocr-assets.sh](scripts/fetch-ocr-assets.sh)); la rulare sunt
+descărcate doar de la origin-ul propriu. Fișierele PDF și imaginile nu sunt
+trimise către niciun serviciu OCR extern.
 Flatten materializează appearance stream-urile câmpurilor `Widget`, elimină
 `AcroForm` și păstrează adnotările non-formular; un widget fără aparență este
 refuzat pentru a evita pierderea vizuală tăcută.

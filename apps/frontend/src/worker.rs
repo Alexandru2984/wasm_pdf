@@ -44,6 +44,7 @@ pub enum Operation {
     Compare,
     Nup,
     SetBookmarks,
+    Ocr,
     Inspect,
     Unknown,
 }
@@ -80,6 +81,7 @@ impl Operation {
             Self::Compare => "compare",
             Self::Nup => "nup",
             Self::SetBookmarks => "set_bookmarks",
+            Self::Ocr => "ocr",
             Self::Inspect => "inspect",
             Self::Unknown => "unknown",
         }
@@ -116,6 +118,7 @@ impl Operation {
             "compare" => Self::Compare,
             "nup" => Self::Nup,
             "set_bookmarks" => Self::SetBookmarks,
+            "ocr" => Self::Ocr,
             "inspect" => Self::Inspect,
             _ => Self::Unknown,
         }
@@ -501,6 +504,56 @@ pub struct CompareReport {
     pub pages: Vec<ComparePageSummary>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OcrLanguage {
+    Eng,
+    #[default]
+    Ron,
+    RonEng,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct OcrOptions {
+    pub language: OcrLanguage,
+    pub dpi: f32,
+    pub searchable_pdf: bool,
+}
+
+impl Default for OcrOptions {
+    fn default() -> Self {
+        Self {
+            language: OcrLanguage::Ron,
+            dpi: 200.0,
+            searchable_pdf: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum OcrLayerStatus {
+    Added,
+    TextOnly,
+    ExistingText,
+    UnreadableText,
+    Empty,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct OcrPageSummary {
+    pub page_number: u32,
+    pub confidence: f32,
+    pub recognized_lines: usize,
+    pub layer: OcrLayerStatus,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct OcrReport {
+    pub pages: Vec<OcrPageSummary>,
+    pub replaced_characters: usize,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct DocumentInfo {
     pub pdf_version: String,
@@ -661,6 +714,12 @@ pub enum WorkerRequest {
         document: Uint8Array,
         entries: Vec<BookmarkEntry>,
     },
+    Ocr {
+        request_id: String,
+        document: Uint8Array,
+        ranges: Vec<PageRange>,
+        options: OcrOptions,
+    },
     Inspect {
         request_id: String,
         document: Uint8Array,
@@ -699,6 +758,7 @@ impl WorkerRequest {
             | Self::Compare { request_id, .. }
             | Self::Nup { request_id, .. }
             | Self::SetBookmarks { request_id, .. }
+            | Self::Ocr { request_id, .. }
             | Self::Inspect { request_id, .. } => request_id,
         }
     }
@@ -734,6 +794,7 @@ impl WorkerRequest {
             Self::Compare { .. } => "compare",
             Self::Nup { .. } => "nup",
             Self::SetBookmarks { .. } => "set_bookmarks",
+            Self::Ocr { .. } => "ocr",
             Self::Inspect { .. } => "inspect",
         }
     }
@@ -761,6 +822,7 @@ pub struct OperationOptions {
     pub compare: Option<CompareOptions>,
     pub nup: Option<NupOptions>,
     pub bookmarks: Vec<BookmarkEntry>,
+    pub ocr: Option<OcrOptions>,
 }
 
 #[derive(Debug)]
@@ -792,6 +854,11 @@ pub enum WorkerResponse {
     Compared {
         files: Vec<WorkerFile>,
         report: CompareReport,
+        duration_ms: u64,
+    },
+    OcrCompleted {
+        files: Vec<WorkerFile>,
+        report: OcrReport,
         duration_ms: u64,
     },
     Error {
@@ -1034,6 +1101,12 @@ fn build_security_or_render_request(
             document,
             entries: options.bookmarks,
         }),
+        Operation::Ocr => Ok(WorkerRequest::Ocr {
+            request_id,
+            document,
+            ranges: options.ranges,
+            options: options.ocr.unwrap_or_default(),
+        }),
         Operation::Inspect => Ok(WorkerRequest::Inspect {
             request_id,
             document,
@@ -1254,6 +1327,17 @@ fn parse_worker_response(data: &JsValue) -> Result<WorkerResponse, String> {
             let report = serde_wasm_bindgen::from_value::<CompareReport>(report_value)
                 .map_err(|error| format!("Raport comparație invalid: {error}"))?;
             Ok(WorkerResponse::Compared {
+                files: parse_worker_files(data)?,
+                report,
+                duration_ms,
+            })
+        }
+        "ocr_completed" => {
+            let report_value = Reflect::get(data, &JsValue::from_str("report"))
+                .map_err(|error| format!("Raport OCR lipsă: {error:?}"))?;
+            let report = serde_wasm_bindgen::from_value::<OcrReport>(report_value)
+                .map_err(|error| format!("Raport OCR invalid: {error}"))?;
+            Ok(WorkerResponse::OcrCompleted {
                 files: parse_worker_files(data)?,
                 report,
                 duration_ms,
@@ -1532,6 +1616,18 @@ fn attach_extended_document_request(
             attach_document(message, transfer, &document)?;
             let js_opts = serde_wasm_bindgen::to_value(&options)
                 .map_err(|error| format!("Opțiuni N-Up invalide: {error}"))?;
+            set(message, "options", &js_opts)
+        }
+        WorkerRequest::Ocr {
+            document,
+            ranges,
+            options,
+            ..
+        } => {
+            attach_document(message, transfer, &document)?;
+            set(message, "ranges", &ranges_to_js(ranges)?.into())?;
+            let js_opts = serde_wasm_bindgen::to_value(&options)
+                .map_err(|error| format!("Opțiuni OCR invalide: {error}"))?;
             set(message, "options", &js_opts)
         }
         WorkerRequest::SetBookmarks {

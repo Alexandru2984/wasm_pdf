@@ -122,11 +122,11 @@ types = {item.get("@type") for item in graph}
 assert {"WebApplication", "FAQPage"}.issubset(types), f"unexpected JSON-LD types: {types}"
 webapp = next(item for item in graph if item.get("@type") == "WebApplication")
 features = webapp.get("featureList", [])
-assert len(features) == 26, f"expected 26 JSON-LD features, got {len(features)}"
+assert len(features) == 27, f"expected 27 JSON-LD features, got {len(features)}"
 PY
 
 # 4. Verify all clean tool routes return 200 HTML.
-for route in /merge /split /compress /delete-pages /images-to-pdf /page-numbers /metadata /rotate /reorder /crop /watermark /extract-text /extract-images /pdf-to-images /redact /encrypt /decrypt /sign /verify /annotate /fill-form /pdf-a /compare /n-up /bookmarks /flatten; do
+for route in /merge /split /compress /delete-pages /images-to-pdf /page-numbers /metadata /rotate /reorder /crop /watermark /extract-text /extract-images /pdf-to-images /redact /encrypt /decrypt /sign /verify /annotate /fill-form /pdf-a /compare /n-up /bookmarks /ocr /flatten; do
   status=$(curl --silent --output /dev/null --write-out '%{http_code}' "$base_url$route")
   [[ $status == "200" ]] || fail "route $route returned HTTP $status"
 done
@@ -193,6 +193,7 @@ expected = {
     "https://pdf.example.com/compare",
     "https://pdf.example.com/n-up",
     "https://pdf.example.com/bookmarks",
+    "https://pdf.example.com/ocr",
     "https://pdf.example.com/flatten",
 }
 missing = expected - locs
@@ -201,6 +202,22 @@ PY
 
 # 6. Verify PWA manifest, brand images, and Web Worker WASM artifacts.
 curl --fail --silent "$base_url/manifest.webmanifest" | jq -e '.icons | length >= 3' >/dev/null
+
+# Verify pinned, same-origin OCR language assets rather than CDN fallback.
+for lang in eng ron; do
+  curl --fail --silent --show-error --output "$work_dir/$lang.traineddata" "$base_url/assets/ocr/$lang.traineddata"
+done
+printf '%s  %s\n' \
+  '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2' "$work_dir/eng.traineddata" \
+  '9adfde6b51ba4b97efd10ea37c3070fd3fc2bad7815e81f5c3c198cd96216cc9' "$work_dir/ron.traineddata" \
+  | sha256sum --check --strict >/dev/null
+for asset in \
+  /assets/ocr/tesseract.esm.min.js /assets/ocr/worker.min.js \
+  /assets/ocr/tesseract-core-lstm.wasm.js /assets/ocr/tesseract-core-simd-lstm.wasm.js \
+  /assets/ocr/tesseract-core-relaxedsimd-lstm.wasm.js /assets/pdf-worker/ocr.js \
+  /assets/pdf-worker/ocr-recognizer.js; do
+  curl --fail --silent --show-error --output /dev/null "$base_url$asset"
+done
 
 for asset in \
   "/favicon.svg:image/svg+xml" \

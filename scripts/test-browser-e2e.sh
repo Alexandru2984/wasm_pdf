@@ -6,7 +6,7 @@ backend_image=${2:-wasm-pdf-backend:ci}
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo"
 
-for command in docker curl jq node qpdf pdftotext; do
+for command in docker curl jq node qpdf pdftotext pdftoppm; do
   command -v "$command" >/dev/null
 done
 node -e 'if (typeof WebSocket !== "function") throw Error("Node.js 22+ is required")'

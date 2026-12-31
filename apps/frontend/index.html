@@ -6,7 +6,7 @@
     <title>PDF Editor Rust/WASM · Editor PDF rapid, privat, 100% local în browser</title>
     <meta
       name="description"
-      content="Editor PDF performant în Rust și WebAssembly: 26 de instrumente locale — Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark, Adnotează, Formulare AcroForm, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, Redact, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten."
+      content="Editor PDF performant în Rust și WebAssembly: 27 de instrumente locale — Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark, Adnotează, Formulare AcroForm, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Redact, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten."
     />
     <meta
       name="robots"
@@ -24,7 +24,7 @@
     />
     <meta
       property="og:description"
-      content="26 de operații PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Formulare AcroForm, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, Extract Text/Images, Redact real, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten. Zero upload."
+      content="27 de operații PDF direct în browser prin WebAssembly: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Formulare AcroForm, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Extract Text/Images, Redact real, AES-256, Semnare PKCS#7, Verificare X.509 și Flatten. Zero upload."
     />
     <meta property="og:image" content="/og-image.png" />
     <meta property="og:image:type" content="image/png" />
@@ -42,7 +42,7 @@
     />
     <meta
       name="twitter:description"
-      content="26 de operații PDF locale în browser cu Rust și WebAssembly: randare reală hayro, previzualizare rezultat, Merge, Split, Compress, Imagini ↔ PDF, Watermark, Adnotare, Formulare AcroForm, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, Redact, AES-256, Semnare PKCS#7, Verificare X.509, Flatten și export ZIP."
+      content="27 de operații PDF locale în browser cu Rust și WebAssembly: randare reală hayro, previzualizare rezultat, Merge, Split, Compress, Imagini ↔ PDF, Watermark, Adnotare, Formulare AcroForm, PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Redact, AES-256, Semnare PKCS#7, Verificare X.509, Flatten și export ZIP."
     />
     <meta name="twitter:image" content="/og-image.png" />
     <meta
@@ -104,6 +104,7 @@
               "Comparație vizuală PDF cu raport și imagini PNG pentru diferențe",
               "N-Up vectorial pentru mai multe pagini pe foaie",
               "Semne de carte Unicode cu ierarhie și destinații locale",
+              "OCR local WASM în română și engleză, export TXT și PDF cu strat text selectabil",
               "Flatten pentru formulare AcroForm"
             ]
           },
@@ -123,7 +124,7 @@
                 "name": "Ce operații PDF sunt suportate momentan?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "26 de operații: Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, PDF → Imagini PNG (hayro), Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, Extract Text UTF-8, Extract Images (JPEG/PNG), Redact real de conținut, Protejează AES-256, Deblochează, Semnare PKCS#7 (ECDSA/RSA), Verificare semnături X.509, PDF/A-2b (ISO 19005-2 + validare), Comparare vizuală, N-Up vectorial, Semne de carte și Flatten AcroForm — plus previzualizare rezultat și arhivare ZIP."
+                  "text": "27 de operații: Merge, Split, Compress (cu curățare opțională de metadate), Delete Pages, Imagini JPEG/PNG → PDF, PDF → Imagini PNG (hayro), Page Numbers Unicode, Metadata Editor, Rotate, Reorder, Crop, Watermark Unicode cu font TrueType subset, Adnotează (text/highlight/dreptunghi/desen), Completează formulare AcroForm, Extract Text UTF-8, Extract Images (JPEG/PNG), Redact real de conținut, Protejează AES-256, Deblochează, Semnare PKCS#7 (ECDSA/RSA), Verificare semnături X.509, PDF/A-2b (ISO 19005-2 + validare), Comparare vizuală, N-Up vectorial, Semne de carte, OCR română/engleză și Flatten AcroForm — plus previzualizare rezultat și arhivare ZIP."
                 }
               },
               {
@@ -247,6 +248,7 @@
         <a class="tool-tab" href="/compare">Compară</a>
         <a class="tool-tab" href="/n-up">N-Up</a>
         <a class="tool-tab" href="/bookmarks">Semne de carte</a>
+        <a class="tool-tab" href="/ocr">OCR</a>
         <a class="tool-tab" href="/flatten">Flatten</a>
       </nav>
       <noscript>
@@ -258,13 +260,13 @@
       <section class="seo-section" aria-labelledby="static-about-heading">
         <h2 id="static-about-heading">Editor PDF local-first în Rust și WebAssembly</h2>
         <p class="lede">
-          26 de instrumente PDF locale în browser: unește, separă, comprimă,
+          27 de instrumente PDF locale în browser: unește, separă, comprimă,
           șterge pagini, convertește imagini JPG/PNG în PDF și PDF în PNG,
           numerotează, editează metadate, rotește, reordonează, decupează,
           aplică watermark Unicode, adnotează vizual (text, highlight,
           dreptunghi, desen), completează formulare AcroForm, convertește și
           validează PDF/A-2b, compară vizual documente, așază pagini în grilă
-          N-Up, creează semne de carte, extrage text și imagini, redactează conținut
+          N-Up, creează semne de carte, recunoaște text prin OCR, extrage text și imagini, redactează conținut
           sensibil, criptează AES-256, deblochează, semnează PKCS#7, verifică
           semnături X.509 și fixează formulare AcroForm fără upload.
         </p>
