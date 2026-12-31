@@ -117,6 +117,9 @@ pub enum Error {
     #[error("bookmark outline request is invalid: {reason}")]
     InvalidBookmark { reason: String },
 
+    #[error("OCR processing failed: {reason}")]
+    OcrFailed { reason: String },
+
     #[error("could not write the output PDF: {0}")]
     WriteFailed(String),
 }
@@ -161,6 +164,7 @@ impl Error {
             Self::CompareFailed { .. } => "compare_failed",
             Self::InvalidNup { .. } => "invalid_nup",
             Self::InvalidBookmark { .. } => "invalid_bookmark",
+            Self::OcrFailed { .. } => "ocr_failed",
             Self::WriteFailed(_) => "write_failed",
         }
     }

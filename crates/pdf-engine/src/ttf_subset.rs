@@ -74,6 +74,18 @@ pub(crate) fn validate_unicode_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Determine which input codepoints can be embedded in the bundled font.
+pub(crate) fn supported_unicode_characters<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeSet<char>> {
+    let parsed = TrueTypeFont::parse(embedded_ttf_bytes())?;
+    Ok(texts
+        .into_iter()
+        .flat_map(str::chars)
+        .filter(|character| !character.is_control() && parsed.glyph_id(*character).is_some())
+        .collect())
+}
+
 /// Subset the embedded Unicode font to the characters used in `texts` and add
 /// the resulting `Type0` / `CIDFontType2` / `ToUnicode` objects to `document`.
 pub(crate) fn embed_subset_font<'a>(

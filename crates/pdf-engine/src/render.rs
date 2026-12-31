@@ -194,18 +194,18 @@ fn compute_scale((raw_w, raw_h): (f32, f32), options: &RenderOptions) -> Result<
             reason: "page has invalid dimensions".to_owned(),
         });
     }
-    let mut scale = options.dpi / 72.0;
+    let scale = options.dpi / 72.0;
     let longest = raw_w.max(raw_h);
     let cap = options
         .max_dimension_px
         .map_or(MAX_EDGE_PX, |limit| limit.min(MAX_EDGE_PX)) as f32;
-    if longest * scale > cap {
-        scale = (cap / longest).max(0.05);
+    let max_scale = cap / longest;
+    let min_scale = 1.0 / raw_w.min(raw_h);
+    // Keep at least one pixel on each axis without exceeding the pixel cap.
+    if min_scale > max_scale {
+        return Err(Error::RenderFailed {
+            reason: "page aspect ratio exceeds the raster dimension limit".to_owned(),
+        });
     }
-    // Ensure both dimensions stay >= 1 px.
-    let shortest = raw_w.min(raw_h);
-    if shortest * scale < 1.0 {
-        scale = 1.0 / shortest;
-    }
-    Ok(scale)
+    Ok(scale.min(max_scale).max(min_scale))
 }
