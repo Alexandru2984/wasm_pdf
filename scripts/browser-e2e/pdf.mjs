@@ -36,6 +36,17 @@ function makePdf(labels) {
   return pdf;
 }
 
+async function expectTelemetry(browser, operation, requestStart) {
+  await browser.waitFor(() => browser.requests.slice(requestStart).some((request) => {
+    if (request.url !== browser.origin + "/api/v1/telemetry/pdf-operations" ||
+        request.method !== "POST" || request.status !== 202 || !request.postData) {
+      return false;
+    }
+    const payload = JSON.parse(request.postData);
+    return payload.operation === operation && payload.status === "success";
+  }), `PDF telemetry for ${operation}`);
+}
+
 async function testOcr(browser) {
   // Generate an image-only multilingual scan using the real browser canvas,
   // then wrap it into PDF using the normal image converter.
@@ -58,9 +69,11 @@ async function testOcr(browser) {
 
   await browser.navigate("/images-to-pdf", "#image-page-size");
   await browser.selectFiles([scanPath]);
+  const imageRequestStart = browser.requests.length;
   await browser.click(".process-button:not(.account-submit)");
   const scan = await browser.download("images-to-pdf-1.pdf");
   assert.equal(execFileSync("pdftotext", [scan, "-"], { encoding: "utf8" }).trim(), "");
+  await expectTelemetry(browser, "images_to_pdf", imageRequestStart);
 
   await browser.navigate("/ocr", "#ocr-language");
   await browser.selectFiles([scan]);
@@ -69,6 +82,7 @@ async function testOcr(browser) {
     field.value = "ron";
     field.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
+  const romanianRequestStart = browser.requests.length;
   await browser.click(".process-button:not(.account-submit)");
   await browser.waitForExpression(
     "document.body.innerText.includes('Rezultat OCR') || !!document.querySelector('.notice.error')",
@@ -94,6 +108,7 @@ async function testOcr(browser) {
   execFileSync("pdftoppm", ["-r", "72", "-png", "-singlefile", scan, before], { stdio: "pipe" });
   execFileSync("pdftoppm", ["-r", "72", "-png", "-singlefile", output, after], { stdio: "pipe" });
   assert((await readFile(before + ".png")).equals(await readFile(after + ".png")), "OCR must preserve page appearance");
+  await expectTelemetry(browser, "ocr", romanianRequestStart);
   // Reprocessing an already searchable PDF in mixed-language mode must
   // preserve the existing text layer and still export OCR text.
   const searchable = path.join(browser.workDir, "searchable.pdf");
@@ -107,11 +122,13 @@ async function testOcr(browser) {
     field.value = "ron_eng";
     field.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
+  const mixedRequestStart = browser.requests.length;
   await browser.click(".process-button:not(.account-submit)");
   await browser.waitForExpression("document.body.innerText.includes('Text existent păstrat')", "existing text preservation", 180_000);
   const mixed = await readFile(await browser.download("ocr-text.txt"), "utf8");
   assert(mixed.includes("România") && mixed.includes("English scanned invoice"), "mixed OCR text");
   assert((await readFile(await browser.download("ocr-1.pdf"))).equals(originalBytes), "no duplicate OCR layer");
+  await expectTelemetry(browser, "ocr", mixedRequestStart);
 
   await browser.navigate("/merge", "#operation");
   await browser.navigate("/ocr", "#ocr-language");
@@ -122,11 +139,13 @@ async function testOcr(browser) {
     field.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
   await browser.click("#ocr-searchable");
+  const englishRequestStart = browser.requests.length;
   await browser.click(".process-button:not(.account-submit)");
   await browser.waitForExpression("document.body.innerText.includes('Export text')", "English text-only OCR", 180_000);
   const english = await readFile(await browser.download("ocr-text.txt"), "utf8");
   assert(english.includes("English scanned invoice"), "English OCR");
   assert(await browser.evaluate("!document.querySelector('a[download=\"ocr-1.pdf\"]')"), "text-only OCR must not create PDF output");
+  await expectTelemetry(browser, "ocr", englishRequestStart);
   console.log("Romanian, English and mixed OCR, UTF-8 export and preserved searchable PDF passed");
 }
 
@@ -154,16 +173,20 @@ export async function testPdf(browser) {
   }
   const png = await readFile(await browser.download("diff-page-1.png"));
   assert(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), "diff PNG signature");
+  await expectTelemetry(browser, "compare", requestStart);
+  const zipRequestStart = browser.requests.length;
   await browser.clickText("Creează arhivă .zip");
   const zip = await readFile(await browser.download("compare-archive.zip"));
   assert(zip.subarray(0, 4).equals(Buffer.from([80, 75, 3, 4])), "ZIP signature");
   for (let page = 1; page <= 3; page++) {
     assert(zip.includes(Buffer.from(`diff-page-${page}.png`)), `ZIP page ${page}`);
   }
+  await expectTelemetry(browser, "bundle_zip", zipRequestStart);
   console.log("PDF comparison, previews and ZIP export passed");
 
   await browser.navigate("/n-up", "#nup-grid");
   await browser.selectFiles([original]);
+  const nupRequestStart = browser.requests.length;
   await browser.click(".process-button:not(.account-submit)");
   const imposed = await browser.download("nup-1.pdf");
   execFileSync("qpdf", ["--check", imposed], { stdio: "pipe" });
@@ -174,11 +197,13 @@ export async function testPdf(browser) {
     "document.querySelector('.output-preview-box img')?.naturalWidth > 0 && document.querySelector('.output-preview-box').innerText.includes('1 / 2')",
     "N-Up output preview with two sheets",
   );
+  await expectTelemetry(browser, "nup", nupRequestStart);
   console.log("Vector N-Up, text extraction and output preview passed");
 
   await browser.clickText("Semne de carte", ".chain-bar button");
   await browser.waitForExpression("!!document.querySelector('#bookmark-entries')", "bookmark chaining");
   await browser.fill("#bookmark-entries", "0 | 1 | Introducere ș și ț\n1 | 2 | Capitole");
+  const bookmarksRequestStart = browser.requests.length;
   await browser.click(".process-button:not(.account-submit)");
   const bookmarked = await browser.download("bookmarks-1.pdf");
   execFileSync("qpdf", ["--check", bookmarked], { stdio: "pipe" });
@@ -186,6 +211,7 @@ export async function testPdf(browser) {
   assert.equal(result.outlines[0].title, "Introducere ș și ț");
   assert.equal(result.outlines[0].kids[0].title, "Capitole");
   assert.equal(result.outlines[0].kids[0].destpageposfrom1, 2);
+  await expectTelemetry(browser, "set_bookmarks", bookmarksRequestStart);
   console.log("Chained Unicode bookmark PDF passed");
   await testOcr(browser);
 
