@@ -14,6 +14,8 @@ server {
         return 403;
     }
 
+    # Preserve the hash-protected bootstrap HTML from edge script injection.
+    add_header Cache-Control "no-transform" always;
     client_max_body_size 1m;
     location / {
         proxy_pass http://127.0.0.1:18910;
