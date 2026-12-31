@@ -27,7 +27,7 @@ fn catalogue_first_pdf(labels: &[&str]) -> Vec<u8> {
     let mut document = Document::with_version("1.4");
     document.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
     let catalog_id = document.new_object_id();
-    let pages_id = document.new_object_id();
+    let tree_id = document.new_object_id();
     let font_id = document.add_object(dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
     });
@@ -38,14 +38,14 @@ fn catalogue_first_pdf(labels: &[&str]) -> Vec<u8> {
             format!("BT /F1 24 Tf 72 720 Td ({label}) Tj ET").into_bytes(),
         ));
         let page_id = document.add_object(dictionary! {
-            "Type" => "Page", "Parent" => pages_id, "Contents" => stream_id,
+            "Type" => "Page", "Parent" => tree_id, "Contents" => stream_id,
             "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
             "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
         });
         kids.push(Object::Reference(page_id));
     }
     document.objects.insert(
-        pages_id,
+        tree_id,
         Object::Dictionary(dictionary! {
             "Type" => "Pages", "Kids" => kids,
             "Count" => u32::try_from(labels.len()).expect("page count fits"),
@@ -54,7 +54,7 @@ fn catalogue_first_pdf(labels: &[&str]) -> Vec<u8> {
     document.objects.insert(
         catalog_id,
         Object::Dictionary(dictionary! {
-            "Type" => "Catalog", "Pages" => pages_id,
+            "Type" => "Catalog", "Pages" => tree_id,
         }),
     );
     document.trailer.set("Root", catalog_id);
