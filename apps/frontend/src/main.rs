@@ -1,3 +1,4 @@
+mod ai;
 mod auth;
 mod panels;
 mod seo;
@@ -2874,6 +2875,7 @@ fn app() -> Html {
             if let Some(session) = &*auth_session && session.user.email_verified {
                 <storage::PrivateHistory key={format!("storage-{}", session.user.id)} session={session.clone()} results={downloads.iter().filter_map(|file| file.chain_pdf.clone()).collect::<Vec<_>>()} />
                 <webhooks::WebhookPanel key={format!("webhook-{}", session.user.id)} session={session.clone()} />
+                <ai::AiPanel key={format!("ai-{}", session.user.id)} session={session.clone()} text_results={downloads.iter().filter_map(|file| file.raw_file.clone()).filter(|file| file.type_().starts_with("text/plain")).collect::<Vec<_>>()} />
             }
 
             <section class="seo-section" aria-labelledby="about-heading">
@@ -2890,7 +2892,7 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Procesare locală a documentelor"}</h3>
-                        <p>{"Conținutul PDF este procesat în browser. Doar salvarea explicită în istoricul privat opțional transferă PDF-ul rezultat către providerul afișat. Parolele și cheile de semnare rămân locale. 27 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
+                        <p>{"Conținutul PDF este procesat în browser. Salvarea explicită în istoricul privat opțional transferă PDF-ul rezultat către providerul afișat. Asistentul AI opțional trimite doar textul ales, după confirmarea fiecărei cereri. Parolele și cheile de semnare rămân locale. 27 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
                     </article>
                     <article class="feature-card">
                         <h3>{"Randare locală & previzualizare rezultat"}</h3>
@@ -2900,7 +2902,7 @@ fn app() -> Html {
                 <div class="faq-list">
                     <details class="faq-item">
                         <summary>{"Fișierele mele PDF sunt încărcate pe un server?"}</summary>
-                        <p>{"Toate transformările PDF, randarea paginilor, adnotările, completarea formularelor, conversia PDF/A-2b, criptarea AES-256 și semnarea PKCS#7 se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly. Dacă istoricul privat este disponibil, numai alegerea explicită de a salva un rezultat transferă fișierul."}</p>
+                        <p>{"Toate transformările PDF, randarea paginilor, adnotările, completarea formularelor, conversia PDF/A-2b, criptarea AES-256 și semnarea PKCS#7 se execută exclusiv pe dispozitivul tău, în memoria browserului, într-un Web Worker WebAssembly. Salvarea explicită în istoricul privat transferă fișierul, iar asistentul AI opțional transferă numai textul și cererea confirmate."}</p>
                     </details>
                     <details class="faq-item">
                         <summary>{"Ce operații PDF sunt suportate momentan?"}</summary>
@@ -2914,7 +2916,7 @@ fn app() -> Html {
             </section>
 
             <footer>
-                <span>{"Local PDF processing · Optional private history"}</span>
+                <span>{"Local PDF processing · Optional private history and AI"}</span>
                 <span>{"Engine v0.1 · Protocol v1 · Zero-Copy Worker"}</span>
             </footer>
         </main>

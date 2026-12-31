@@ -127,7 +127,7 @@ jobs:
         run: |
           archive="$RUNNER_TEMP/wasm-pdf-editor-${REVISION}.tar.gz"
           tar --create --gzip --file "$archive" \
-            docker-compose.yml compose.production.yml compose.storage.yml compose.webhooks.yml infra scripts
+            docker-compose.yml compose.production.yml compose.storage.yml compose.webhooks.yml compose.ai.yml infra scripts
           {
             echo "archive=$archive"
             echo "checksum=$(sha256sum "$archive" | awk '{print $1}')"

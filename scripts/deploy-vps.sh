@@ -63,6 +63,7 @@ set +a
 [[ $DEPLOY_DRY_RUN == true || $DEPLOY_DRY_RUN == false ]] || fail "DEPLOY_DRY_RUN must be true or false"
 [[ ${STORAGE_ENABLED:-false} == true || ${STORAGE_ENABLED:-false} == false ]] || fail "STORAGE_ENABLED must be true or false"
 [[ ${WEBHOOKS_ENABLED:-false} == true || ${WEBHOOKS_ENABLED:-false} == false ]] || fail "WEBHOOKS_ENABLED must be true or false"
+[[ ${AI_ENABLED:-false} == true || ${AI_ENABLED:-false} == false ]] || fail "AI_ENABLED must be true or false"
 
 BACKEND_IMAGE=$backend_image
 FRONTEND_IMAGE=$frontend_image
@@ -109,6 +110,10 @@ if [[ ${WEBHOOKS_ENABLED:-false} == true && ! -f $staging_dir/compose.webhooks.y
   fail "release is missing the webhook overlay"
 fi
 
+if [[ ${AI_ENABLED:-false} == true && ! -f $staging_dir/compose.ai.yml ]]; then
+  fail "release is missing the AI overlay"
+fi
+
 printf '%s\n' "$archive_checksum" >"$staging_dir/.release-archive.sha256"
 printf 'BACKEND_IMAGE=%q\nFRONTEND_IMAGE=%q\n' "$backend_image" "$frontend_image" \
   >"$staging_dir/.deployment-images"
@@ -122,6 +127,9 @@ compose_for() {
   fi
   if [[ ${WEBHOOKS_ENABLED:-false} == true && -f $directory/compose.webhooks.yml ]]; then
     overlays+=(--file "$directory/compose.webhooks.yml")
+  fi
+  if [[ ${AI_ENABLED:-false} == true && -f $directory/compose.ai.yml ]]; then
+    overlays+=(--file "$directory/compose.ai.yml")
   fi
   docker compose \
     --project-name wasm-pdf-editor \

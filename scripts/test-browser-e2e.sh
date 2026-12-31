@@ -23,6 +23,7 @@ backend="$prefix-backend"
 frontend="$prefix-frontend"
 storage="$prefix-storage"
 receiver_pid=
+ai_pid=
 cleanup() {
   local result=$?
   if (( result != 0 )); then
@@ -33,6 +34,10 @@ cleanup() {
   if [[ -n $receiver_pid ]]; then
     kill "$receiver_pid" 2>/dev/null || true
     wait "$receiver_pid" 2>/dev/null || true
+  fi
+  if [[ -n $ai_pid ]]; then
+    kill "$ai_pid" 2>/dev/null || true
+    wait "$ai_pid" 2>/dev/null || true
   fi
   docker rm -fv "$frontend" "$backend" "$postgres" "$storage" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
@@ -50,6 +55,8 @@ storage_key=$(random_secret)
 storage_secret=$(random_secret)
 webhook_signing_key=$(random_secret)
 webhook_control_token=$(random_secret)
+ai_provider_key=$(random_secret)
+ai_control_token=$(random_secret)
 storage_provider=${E2E_STORAGE_PROVIDER:-r2}
 storage_region=auto
 if [[ $storage_provider == s3 ]]; then
@@ -81,6 +88,20 @@ done
 receiver_port=$(cat "$work_dir/webhook.port")
 receiver_origin="http://webhook-receiver:$receiver_port"
 receiver_control="http://$receiver_host:$receiver_port"
+# The OpenAI-shaped fixture is a separate isolated listener with synthetic credentials.
+E2E_AI_PROVIDER_KEY="$ai_provider_key" E2E_AI_CONTROL_TOKEN="$ai_control_token" \
+  node scripts/browser-e2e/ai-provider.mjs "$receiver_host" "$work_dir/ai.port" &
+ai_pid=$!
+for _ in $(seq 1 60); do
+  if [[ -s $work_dir/ai.port ]]; then
+    break
+  fi
+  sleep 1
+done
+ai_port=$(cat "$work_dir/ai.port")
+ai_origin="http://ai-provider:$ai_port"
+ai_control="http://$receiver_host:$ai_port"
+
 
 docker run --detach --name "$postgres" --network "$network" --network-alias postgres \
   -e POSTGRES_DB=pdf_editor -e POSTGRES_USER=pdf_editor \
@@ -142,6 +163,9 @@ docker run --detach --name "$backend" --network "$network" --network-alias backe
   --add-host "webhook-receiver:$receiver_host" --add-host "webhook-receiver.example.test:$receiver_host" \
   -e WEBHOOKS_ENABLED=true -e WEBHOOK_SIGNING_KEY="$webhook_signing_key" \
   -e WEBHOOK_ALLOWED_ORIGINS="$receiver_origin,https://webhook-receiver.example.test" \
+  --add-host "ai-provider:$receiver_host" -e AI_ENABLED=true -e AI_PROVIDER=openai \
+  -e AI_MODEL=fixture-model -e AI_API_KEY="$ai_provider_key" -e AI_TEST_ENDPOINT="$ai_origin/v1/responses" \
+  -e AI_MAX_OUTPUT_TOKENS=512 -e AI_DAILY_ACCOUNT_REQUESTS=12 -e AI_DAILY_GLOBAL_REQUESTS=30 \
   -e EMAIL_DELIVERY_ENABLED=false -e RUST_LOG=backend=warn "$backend_image" >/dev/null
 
 docker run --detach --name "$frontend" --network "$network" \
@@ -158,4 +182,5 @@ curl --fail --silent --show-error --max-time 2 "$origin/health/ready" >/dev/null
 
 BROWSER_BIN="$browser" E2E_POSTGRES="$postgres" \
 E2E_WEBHOOK_ORIGIN="$receiver_origin" E2E_WEBHOOK_CONTROL="$receiver_control" \
-E2E_WEBHOOK_CONTROL_TOKEN="$webhook_control_token" node scripts/browser-e2e/run.mjs "$origin" "$work_dir"
+E2E_WEBHOOK_CONTROL_TOKEN="$webhook_control_token" \
+E2E_AI_CONTROL="$ai_control" E2E_AI_CONTROL_TOKEN="$ai_control_token" node scripts/browser-e2e/run.mjs "$origin" "$work_dir"

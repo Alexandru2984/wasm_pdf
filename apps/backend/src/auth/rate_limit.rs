@@ -31,6 +31,8 @@ pub enum RateLimitCategory {
     StorageAccount,
     WebhookAccount,
     WebhookTest,
+    AiAccount,
+    AiGenerate,
 }
 
 impl RateLimitCategory {
@@ -47,6 +49,8 @@ impl RateLimitCategory {
             Self::RecoveryIp => ("recovery_ip", 20, 3_600),
             Self::RecoveryIdentity => ("recovery_identity", 5, 3_600),
             Self::RecoveryConfirm => ("recovery_confirm", 10, 900),
+            Self::AiAccount => ("ai_account", 120, 60),
+            Self::AiGenerate => ("ai_generate", 12, 60),
             Self::WebhookAccount => ("webhook_account", 120, 60),
             Self::WebhookTest => ("webhook_test", 12, 60),
             Self::StorageAccount => ("storage_account", 120, 60),

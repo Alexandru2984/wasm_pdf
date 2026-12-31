@@ -45,6 +45,11 @@ struct MaintenanceRunLabels {
     status: String,
 }
 
+#[derive(Clone, Debug, EncodeLabelSet, Eq, Hash, PartialEq)]
+struct AiTokenLabels {
+    direction: String,
+}
+
 /// Application metrics and their immutable `OpenMetrics` registry.
 #[derive(Clone)]
 pub struct Metrics {
@@ -58,6 +63,9 @@ pub struct Metrics {
     maintenance_runs: Family<MaintenanceRunLabels, Counter>,
     storage_deletions: Family<MaintenanceRunLabels, Counter>,
     webhook_deliveries: Family<MaintenanceRunLabels, Counter>,
+    ai_requests: Family<PdfOperationLabels, Counter>,
+    ai_duration: Family<PdfDurationLabels, Histogram>,
+    ai_tokens: Family<AiTokenLabels, Counter>,
 }
 
 impl Metrics {
@@ -75,6 +83,11 @@ impl Metrics {
         let maintenance_runs = Family::<MaintenanceRunLabels, Counter>::default();
         let storage_deletions = Family::<MaintenanceRunLabels, Counter>::default();
         let webhook_deliveries = Family::<MaintenanceRunLabels, Counter>::default();
+        let ai_requests = Family::<PdfOperationLabels, Counter>::default();
+        let ai_duration = Family::<PdfDurationLabels, Histogram>::new_with_constructor(|| {
+            Histogram::new([0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 20.0, 40.0])
+        });
+        let ai_tokens = Family::<AiTokenLabels, Counter>::default();
 
         let mut registry = Registry::default();
         registry.register(
@@ -125,6 +138,22 @@ impl Metrics {
             webhook_deliveries.clone(),
         );
 
+        registry.register(
+            "pdf_editor_ai_requests",
+            "AI provider calls by bounded operation and outcome",
+            ai_requests.clone(),
+        );
+        registry.register(
+            "pdf_editor_ai_request_duration_seconds",
+            "AI provider latency by operation",
+            ai_duration.clone(),
+        );
+        registry.register(
+            "pdf_editor_ai_tokens",
+            "Provider-reported AI tokens by direction",
+            ai_tokens.clone(),
+        );
+
         Self {
             registry: Arc::new(registry),
             http_requests,
@@ -136,6 +165,9 @@ impl Metrics {
             maintenance_runs,
             storage_deletions,
             webhook_deliveries,
+            ai_requests,
+            ai_duration,
+            ai_tokens,
         }
     }
 
@@ -187,12 +219,49 @@ impl Metrics {
                 | "account_tokens"
                 | "audit_events"
                 | "webhook_deliveries"
+                | "ai_requests"
+                | "ai_daily_budget"
         ));
         self.maintenance_deletions
             .get_or_create(&MaintenanceLabels {
                 category: category.to_owned(),
             })
             .inc_by(rows);
+    }
+
+    pub(crate) fn observe_ai_request(&self, operation: &str, status: &str, duration: f64) {
+        debug_assert!(matches!(operation, "chat" | "summarize" | "rephrase"));
+        debug_assert!(matches!(
+            status,
+            "complete"
+                | "incomplete"
+                | "refused"
+                | "timeout"
+                | "unavailable"
+                | "rejected"
+                | "invalid_response"
+        ));
+        self.ai_requests
+            .get_or_create(&PdfOperationLabels {
+                operation: operation.to_owned(),
+                status: status.to_owned(),
+            })
+            .inc();
+        self.ai_duration
+            .get_or_create(&PdfDurationLabels {
+                operation: operation.to_owned(),
+            })
+            .observe(duration);
+    }
+
+    pub(crate) fn observe_ai_tokens(&self, input: u32, output: u32) {
+        for (direction, count) in [("input", input), ("output", output)] {
+            self.ai_tokens
+                .get_or_create(&AiTokenLabels {
+                    direction: direction.to_owned(),
+                })
+                .inc_by(u64::from(count));
+        }
     }
 
     pub(crate) fn observe_webhook_delivery(&self, status: &str, count: u64) {
