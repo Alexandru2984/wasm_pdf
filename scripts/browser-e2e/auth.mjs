@@ -3,8 +3,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { Chrome } from "./chrome.mjs";
-import { testStorageApi, testStorageUi, saveStorageFixture, verifyStorageAccountDeletion } from "./storage.mjs";
+import { testStorageApi, testStorageUi, saveStorageFixture, verifyStorageAccountDeletion, sql } from "./storage.mjs";
 import { testWebhookUnverified, testWebhookApi, startWebhookUi, finishWebhookUi, verifyWebhookAccountDeletion } from "./webhooks.mjs";
+import { testRagUnverified, testRagApi, testRagUi, verifyRagAccountDeletion } from "./rag.mjs";
 import { testAiUnverified, testAiApi, testAiUi, testAiCircuit, verifyAiAccountDeletion } from "./ai.mjs";
 
 const AUTH = "/api/v1/auth";
@@ -258,9 +259,13 @@ export async function testAuth(browser) {
   console.log("Account isolation, cookie flags and CSRF checks passed");
   await testWebhookUnverified(browser, initial);
   await testAiUnverified(browser, initial);
+  await testRagUnverified(browser, initial);
   await testStorageApi(browser, initial, bobSession);
   const bobWebhook = await testWebhookApi(browser, initial, bobSession);
   await testAiApi(browser, initial, bobSession);
+  // Start a fresh per-minute rate-limit window for the separate RAG suite. Daily budgets remain intact.
+  sql("DELETE FROM rate_limit_buckets WHERE category = 'ai_generate'");
+  const bobRag = await testRagApi(browser, initial, bobSession);
 
   const enrollment = await enrollBrowserPasskey(browser, alice);
   const credentialId = enrollment.registered.credential_id;
@@ -363,7 +368,9 @@ export async function testAuth(browser) {
   await startWebhookUi(browser);
   await testStorageUi(browser);
   await finishWebhookUi(browser);
+  sql("DELETE FROM rate_limit_buckets WHERE category = 'ai_generate'");
   await testAiUi(browser);
+  await testRagUi(browser);
   assertStatus(await api(`/sessions/${otherAliceSessionId}`, {
     method: "DELETE", token: current.access_token,
   }), 204);
@@ -406,6 +413,7 @@ export async function testAuth(browser) {
   assertStatus(await api("/account", {
     method: "DELETE", token: newBob.access_token, body: { password: "wrong" },
   }), 401, "invalid_credentials");
+  sql("DELETE FROM rate_limit_buckets WHERE category = 'ai_generate'");
   const aiGlobalBefore = await testAiCircuit(browser, newBob);
   const bobFile = await saveStorageFixture(browser, newBob);
   assertStatus(await api("/account", {
@@ -434,5 +442,6 @@ export async function testAuth(browser) {
   await verifyStorageAccountDeletion(bobFile);
   await verifyWebhookAccountDeletion(bobWebhook, bobFile);
   verifyAiAccountDeletion(newBob, aiGlobalBefore);
+  verifyRagAccountDeletion(bobRag);
   await browser.command("WebAuthn.disable");
 }

@@ -46,7 +46,7 @@ pub use crop::{PdfRect, crop};
 pub use delete_pages::delete_pages;
 pub use error::{Error, Result};
 pub use extract_images::{ExtractedImage, extract_images};
-pub use extract_text::extract_text;
+pub use extract_text::{MAX_INDEX_PAGES, MAX_INDEX_TEXT_BYTES, extract_index_pages, extract_text};
 pub use flatten::flatten;
 pub use forms::{FormFieldInfo, FormFieldType, FormFillOptions, fill_form, inspect_form_fields};
 pub use images_to_pdf::{ImagePageSize, ImagesToPdfOptions, MAX_IMAGES, images_to_pdf};

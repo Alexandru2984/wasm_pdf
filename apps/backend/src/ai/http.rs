@@ -122,15 +122,7 @@ async fn generate(
     Json(request): Json<GenerateRequest>,
 ) -> Result<Json<ProviderOutput>, ApiError> {
     let (service, user) = authorize(&state, &headers).await?;
-    let key = headers
-        .get("idempotency-key")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .filter(|id| !id.is_nil())
-        .ok_or(ApiError::Request(
-            StatusCode::BAD_REQUEST,
-            "Idempotency-Key trebuie să fie un UUID nenul.",
-        ))?;
+    let key = idempotency_key(&headers)?;
     state
         .auth
         .as_ref()
@@ -138,4 +130,16 @@ async fn generate(
         .enforce_rate_limit(RateLimitCategory::AiGenerate, &user.to_string())
         .await?;
     Ok(Json(service.generate(user, key, &request).await?))
+}
+
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Uuid, ApiError> {
+    headers
+        .get("idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .filter(|id| !id.is_nil())
+        .ok_or(ApiError::Request(
+            StatusCode::BAD_REQUEST,
+            "Idempotency-Key trebuie să fie un UUID nenul.",
+        ))
 }

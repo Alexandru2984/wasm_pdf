@@ -38,6 +38,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::storage::router())
         .merge(crate::webhooks::router())
         .merge(crate::ai::router())
+        .merge(crate::rag::router())
         .layer(CatchPanicLayer::new())
         .layer(middleware::from_fn_with_state(
             state.clone(),

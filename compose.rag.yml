@@ -1,0 +1,5 @@
+# Opt-in private document retrieval. Requires the storage and AI overlays.
+services:
+  backend:
+    environment:
+      RAG_ENABLED: "true"

@@ -9,6 +9,7 @@ mod http;
 mod maintenance;
 mod metrics;
 mod observability;
+mod rag;
 mod storage;
 mod webhooks;
 
@@ -25,6 +26,7 @@ pub use email::EmailService;
 pub use maintenance::MaintenanceService;
 pub use metrics::Metrics;
 pub use observability::init_tracing;
+pub use rag::RagService;
 pub use storage::StorageService;
 pub use webhooks::WebhookService;
 
@@ -38,6 +40,7 @@ pub struct AppState {
     pub storage: Option<StorageService>,
     pub webhooks: Option<WebhookService>,
     pub ai: Option<AiService>,
+    pub rag: Option<RagService>,
 }
 
 impl AppState {
@@ -50,6 +53,7 @@ impl AppState {
             storage: None,
             webhooks: None,
             ai: None,
+            rag: None,
         }
     }
 

@@ -163,7 +163,7 @@ docker run --detach --name "$backend" --network "$network" --network-alias backe
   --add-host "webhook-receiver:$receiver_host" --add-host "webhook-receiver.example.test:$receiver_host" \
   -e WEBHOOKS_ENABLED=true -e WEBHOOK_SIGNING_KEY="$webhook_signing_key" \
   -e WEBHOOK_ALLOWED_ORIGINS="$receiver_origin,https://webhook-receiver.example.test" \
-  --add-host "ai-provider:$receiver_host" -e AI_ENABLED=true -e AI_PROVIDER=openai \
+  --add-host "ai-provider:$receiver_host" -e AI_ENABLED=true -e RAG_ENABLED=true -e AI_PROVIDER=openai \
   -e AI_MODEL=fixture-model -e AI_API_KEY="$ai_provider_key" -e AI_TEST_ENDPOINT="$ai_origin/v1/responses" \
   -e AI_MAX_OUTPUT_TOKENS=512 -e AI_DAILY_ACCOUNT_REQUESTS=12 -e AI_DAILY_GLOBAL_REQUESTS=30 \
   -e EMAIL_DELIVERY_ENABLED=false -e RUST_LOG=backend=warn "$backend_image" >/dev/null

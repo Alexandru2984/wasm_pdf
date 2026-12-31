@@ -1,6 +1,7 @@
 mod ai;
 mod auth;
 mod panels;
+mod rag;
 mod seo;
 mod storage;
 mod visual;
@@ -176,6 +177,7 @@ fn app() -> Html {
     let downloads = use_state(Vec::<DownloadFile>::new);
     let process_summary = use_state(|| None::<ProcessSummary>);
     let auth_session = use_state(|| None::<AuthSession>);
+    let history_revision = use_state(|| 0_u32);
 
     // Pre-warm the persistent PDF Web Worker and keep browser Back/Forward in sync.
     {
@@ -2873,7 +2875,8 @@ fn app() -> Html {
             </section>
 
             if let Some(session) = &*auth_session && session.user.email_verified {
-                <storage::PrivateHistory key={format!("storage-{}", session.user.id)} session={session.clone()} results={downloads.iter().filter_map(|file| file.chain_pdf.clone()).collect::<Vec<_>>()} />
+                <storage::PrivateHistory key={format!("storage-{}", session.user.id)} session={session.clone()} results={downloads.iter().filter_map(|file| file.chain_pdf.clone()).collect::<Vec<_>>()} on_changed={{let revision = history_revision.clone(); Callback::from(move |()| revision.set(revision.wrapping_add(1)))}} />
+                <rag::RagPanel key={format!("rag-{}", session.user.id)} session={session.clone()} history_revision={*history_revision} />
                 <webhooks::WebhookPanel key={format!("webhook-{}", session.user.id)} session={session.clone()} />
                 <ai::AiPanel key={format!("ai-{}", session.user.id)} session={session.clone()} text_results={downloads.iter().filter_map(|file| file.raw_file.clone()).filter(|file| file.type_().starts_with("text/plain")).collect::<Vec<_>>()} />
             }
@@ -2892,7 +2895,7 @@ fn app() -> Html {
                     </article>
                     <article class="feature-card">
                         <h3>{"Procesare locală a documentelor"}</h3>
-                        <p>{"Conținutul PDF este procesat în browser. Salvarea explicită în istoricul privat opțional transferă PDF-ul rezultat către providerul afișat. Asistentul AI opțional trimite doar textul ales, după confirmarea fiecărei cereri. Parolele și cheile de semnare rămân locale. 27 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
+                        <p>{"Conținutul PDF este procesat în browser. Salvarea explicită în istoricul privat opțional transferă PDF-ul rezultat către providerul afișat. Indexul privat opțional stochează textul extras numai după confirmare. Asistentul AI opțional trimite întrebarea și textul sau fragmentele alese, după confirmarea fiecărei cereri. Parolele și cheile de semnare rămân locale. 27 de operații reale: Merge, Split, Compress, Delete, Imagini ↔ PDF, Page Numbers, Metadata, Rotate, Reorder, Crop, Watermark Unicode, Adnotare vectorială, Completare formulare AcroForm, Conversie/Validare PDF/A-2b, Comparare vizuală, N-Up, Semne de carte, OCR română/engleză, Extract Text/Images, Redact, AES-256 Encrypt/Decrypt, Semnare PKCS#7, Verificare X.509 și Flatten."}</p>
                     </article>
                     <article class="feature-card">
                         <h3>{"Randare locală & previzualizare rezultat"}</h3>
